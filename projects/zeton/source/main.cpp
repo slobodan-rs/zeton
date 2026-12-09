@@ -1247,6 +1247,11 @@ static void drawCard(const Game& g, int x, int y, int s, float e, bool star = tr
     // the system's picture shape, fitted into the s x s slot
     float asp = artAspect(g.sysId);
     int w = asp < 1 ? (int)(s * asp + .5f) : s, h = asp > 1 ? (int)(s / asp + .5f) : s;
+    if (asp > 1.2f) {  // wide boxes (SNES, N64) would look small; give them the area of a square
+        float k = sqrtf(asp);
+        w = (int)(w * k + .5f);
+        h = (int)(h * k + .5f);
+    }
     drawCardRect(g, x + (s - w) / 2, y + (s - h) / 2, w, h, e, star);
 }
 
@@ -1365,10 +1370,11 @@ static void drawBottomBar() {
 
 // Favorites: a board of small grid units. Every game has a size; its width
 // follows the system's picture shape. + or Y opens a menu to resize or move; or drag.
-static const int BU = 53, BGAP = 24, BROWS = 9, BOARD_Y = 176;
-static const int BVIEW_COLS = (W - 128 + BGAP) / BU, BVIEW_W = BVIEW_COLS * BU - BGAP, BOARD_X = (W - BVIEW_W) / 2;
+// rows are BU tall, columns a finer CU wide so a tile's width can follow its box
+static const int BU = 40, CU = 16, BGAP = 32, BROWS = 12, BOARD_Y = 170;
+static const int BVIEW_COLS = (W - 128 + BGAP) / CU, BVIEW_W = BVIEW_COLS * CU - BGAP, BOARD_X = (W - BVIEW_W) / 2;
 static const int BOARD_H = BROWS * BU - BGAP;
-static const int TILE_ROWS[3] = {3, 6, 9};
+static const int TILE_ROWS[3] = {4, 6, 12};  // a third, a half, the whole column
 static const char* const SIZE_NAMES[3] = {"Small", "Medium", "Large"};
 
 static bool isGrid(const Tab& t) { return t.label == "Favorites"; }
@@ -1381,11 +1387,27 @@ static std::map<std::string, TileArt> tileArts;
 static SDL_Texture* tileArt(const Game& g, int w, int h) {
     TileArt& a = tileArts[g.path];
     if (a.w == w && a.h == h && (a.tex || a.ver == scraper::version)) return a.tex;
+    // finished tiles are kept on the SD card: reading one back is quick, so a few go per frame
+    std::string file = findArt(g);
+    std::string base = g.file.substr(0, g.file.find_last_of('.'));
+    std::string dir = std::string(ART_CACHE) + "/" + std::to_string(scraper::getKind()) + "/" + g.sysId;
+    std::string tilePath = dir + "/" + base + ".tile" + std::to_string(w) + "x" + std::to_string(h) + ".png";
+    static uint32_t cachedFrame = 0;
+    static int cachedLeft = 0;
+    if (cachedFrame != frameNo) { cachedFrame = frameNo; cachedLeft = 6; }
+    if (!file.empty() && cachedLeft > 0 && mtimeOf(tilePath) >= mtimeOf(file)) {
+        cachedLeft--;
+        if (SDL_Surface* sf = IMG_Load(tilePath.c_str())) {
+            if (a.tex) SDL_DestroyTexture(a.tex);
+            a = TileArt{artTexture(sf), w, h, scraper::version};
+            SDL_FreeSurface(sf);
+            return a.tex;
+        }
+    }
     if (artLoadsLeft <= 0) return nullptr;
     artLoadsLeft--;
     if (a.tex) SDL_DestroyTexture(a.tex);
     a = TileArt{nullptr, w, h, scraper::version};
-    std::string file = findArt(g);
     if (file.empty()) return nullptr;
     SDL_Surface* raw = IMG_Load(file.c_str());
     if (!raw) return nullptr;
@@ -1403,6 +1425,8 @@ static SDL_Texture* tileArt(const Game& g, int w, int h) {
         }
     }
     a.tex = artTexture(sf);
+    mkdirs(dir);
+    IMG_SavePNG(sf, tilePath.c_str());
     SDL_FreeSurface(sf);
     return a.tex;
 }
@@ -1432,6 +1456,7 @@ static void loadBoard() {
     if (!f) return;
     char line[1200];
     while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
         Spot s;
         int used = 0;
         if (sscanf(line, "%d %d %d\t%n", &s.x, &s.y, &s.size, &used) < 3 || !used) continue;
@@ -1447,6 +1472,7 @@ static void saveBoard() {
     mkdirs(APP_DIR);
     FILE* f = fopen(BOARD_FILE, "w");
     if (!f) return;
+    fprintf(f, "#board 2\n");
     for (auto& p : boardPaths) {
         auto it = boardSpots.find(p);
         if (it != boardSpots.end() && it->second.x >= 0)
@@ -1457,57 +1483,48 @@ static void saveBoard() {
 
 static Placed spanOf(const Game& g, const Spot& s) {
     int h = TILE_ROWS[s.size], hp = h * BU - BGAP;
-    int w = std::max(2, (int)((hp * artAspect(g.sysId) + BGAP) / BU + .5f));
+    int w = std::max(4, (int)((hp * artAspect(g.sysId) + BGAP) / CU + .5f));
     return {s.x, s.y, w, h};
 }
 
-static bool overlaps(const Placed& a, const Placed& b) {
-    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-}
-
-// saved spots first; whatever clashes or is new goes to the first free place
+// tiles keep their order (by where they were put) and stack into columns
 static void layoutBoard(const Tab& t) {
     int n = (int)t.games.size();
     board.assign(n, Placed{});
-    std::vector<bool> placed(n, false);
-    std::vector<std::vector<char>> occ;
-    auto fits = [&](const Placed& r) {
-        if (r.x < 0 || r.y < 0 || r.y + r.h > BROWS) return false;
-        for (int c = r.x; c < r.x + r.w && c < (int)occ.size(); c++)
-            for (int k = r.y; k < r.y + r.h; k++)
-                if (occ[c][k]) return false;
-        return true;
+    std::vector<int> order(n);
+    for (int i = 0; i < n; i++) order[i] = i;
+    auto key = [&](int i) {
+        auto it = boardSpots.find(t.games[i].path);
+        if (it == boardSpots.end() || it->second.x < 0) return std::make_pair(1 << 30, i);
+        return std::make_pair(it->second.x, it->second.y);
     };
-    auto take = [&](int i, const Placed& r) {
-        if ((int)occ.size() < r.x + r.w) occ.resize(r.x + r.w, std::vector<char>(BROWS, 0));
-        for (int c = r.x; c < r.x + r.w; c++)
-            for (int k = r.y; k < r.y + r.h; k++) occ[c][k] = 1;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return key(a) < key(b); });
+    // first fit: a tile takes the first column with room, so a gap left above
+    // a bigger tile is filled by the next one that fits
+    struct Col { int w = 0, used = 0; std::vector<int> tiles; };
+    std::vector<Col> cols;
+    for (int i : order) {
+        Placed r = spanOf(t.games[i], boardSpots[t.games[i].path]);
+        size_t c = 0;
+        while (c < cols.size() && cols[c].used + r.h > BROWS) c++;
+        if (c == cols.size()) cols.emplace_back();
+        r.y = cols[c].used;
+        cols[c].used += r.h;
+        cols[c].w = std::max(cols[c].w, r.w);
+        cols[c].tiles.push_back(i);
         board[i] = r;
-        placed[i] = true;
-        Spot& s = boardSpots[t.games[i].path];
-        s.x = r.x;
-        s.y = r.y;
-    };
-    for (int i = 0; i < n; i++) {
-        auto it = boardSpots.find(t.games[i].path);
-        if (it == boardSpots.end() || it->second.x < 0) continue;
-        Placed r = spanOf(t.games[i], it->second);
-        if (fits(r)) take(i, r);
     }
-    for (int i = 0; i < n; i++) {
-        if (placed[i]) continue;
-        Spot s;
-        auto it = boardSpots.find(t.games[i].path);
-        if (it != boardSpots.end()) s.size = it->second.size;
-        Placed r = spanOf(t.games[i], s);
-        for (r.x = 0;; r.x++) {
-            for (r.y = 0; r.y + r.h <= BROWS; r.y++)
-                if (fits(r)) break;
-            if (r.y + r.h <= BROWS) break;
+    int colX = 0;
+    for (Col& c : cols) {
+        for (int i : c.tiles) {
+            board[i].x = colX + (c.w - board[i].w) / 2;  // centred in its column
+            Spot& s = boardSpots[t.games[i].path];
+            s.x = colX;
+            s.y = board[i].y;
         }
-        take(i, r);
+        colX += c.w;
     }
-    boardCols = (int)occ.size();
+    boardCols = colX;
     boardPaths.clear();
     for (auto& g : t.games) boardPaths.push_back(g.path);
 }
@@ -1520,10 +1537,10 @@ static void ensureBoard(const Tab& t) {
     saveBoard();
 }
 
-static float boardMaxScroll() { return (float)std::max(0, boardCols * BU - BGAP - BVIEW_W); }
+static float boardMaxScroll() { return (float)std::max(0, boardCols * CU - BGAP - BVIEW_W); }
 
 static void boardShow(const Placed& r) {
-    float l = (float)(r.x * BU), rr = (float)((r.x + r.w) * BU - BGAP);
+    float l = (float)(r.x * CU), rr = (float)((r.x + r.w) * CU - BGAP);
     if (l < boardScrollT) boardScrollT = l;
     if (rr > boardScrollT + BVIEW_W) boardScrollT = rr - BVIEW_W;
     boardScrollT = clampf(boardScrollT, 0, std::max(boardMaxScroll(), l + 0.f));
@@ -1532,23 +1549,30 @@ static void boardShow(const Placed& r) {
 // the nearest tile that way, a straight line beating a diagonal
 static int boardNeighbor(int cur, int dx, int dy) {
     if (cur < 0 || cur >= (int)board.size()) return cur;
-    const Placed& a = board[cur];
-    float acx = a.x + a.w / 2.f, acy = a.y + a.h / 2.f;
+    // in pixels: columns and rows are not the same size
+    auto box = [](const Placed& r, float& l, float& t, float& rr, float& bb) {
+        l = (float)(r.x * CU); rr = (float)((r.x + r.w) * CU - BGAP);
+        t = (float)(r.y * BU); bb = (float)((r.y + r.h) * BU - BGAP);
+    };
+    float al, at, ar, ab;
+    box(board[cur], al, at, ar, ab);
+    float acx = (al + ar) / 2, acy = (at + ab) / 2;
     int best = cur;
     float bestScore = 1e9f;
     for (int j = 0; j < (int)board.size(); j++) {
         if (j == cur) continue;
-        const Placed& b = board[j];
-        float bcx = b.x + b.w / 2.f, bcy = b.y + b.h / 2.f, gap, side;
+        float bl, bt, br, bb;
+        box(board[j], bl, bt, br, bb);
+        float bcx = (bl + br) / 2, bcy = (bt + bb) / 2, gap, side;
         if (dx) {
             if ((bcx - acx) * dx <= 0) continue;
-            gap = std::max(0, dx > 0 ? b.x - (a.x + a.w) : a.x - (b.x + b.w));
-            side = std::max(0, std::max(a.y, b.y) - std::min(a.y + a.h, b.y + b.h));
+            gap = std::max(0.f, dx > 0 ? bl - ar : al - br);
+            side = std::max(0.f, std::max(at, bt) - std::min(ab, bb));
             side = side * 3 + fabsf(bcy - acy) * .3f;
         } else {
             if ((bcy - acy) * dy <= 0) continue;
-            gap = std::max(0, dy > 0 ? b.y - (a.y + a.h) : a.y - (b.y + b.h));
-            side = std::max(0, std::max(a.x, b.x) - std::min(a.x + a.w, b.x + b.w));
+            gap = std::max(0.f, dy > 0 ? bt - ab : at - bb);
+            side = std::max(0.f, std::max(al, bl) - std::min(ar, br));
             side = side * 3 + fabsf(bcx - acx) * .3f;
         }
         float score = gap + side;
@@ -1557,8 +1581,41 @@ static int boardNeighbor(int cur, int dx, int dy) {
     return best;
 }
 
+// coming to Favorites from another tab starts at its first tile
+static void boardHome() {
+    if (!onBoard()) return;
+    Tab& t = tabs[tabIdx];
+    ensureBoard(t);
+    int best = 0;
+    for (int i = 1; i < (int)board.size(); i++)
+        if (std::make_pair(board[i].x, board[i].y) < std::make_pair(board[best].x, board[best].y)) best = i;
+    t.sel = best;
+    boardScrollT = 0;
+}
+
 static int menuRow = 0;
-static Spot moveFrom;
+// while arranging, the board is laid out live from this order
+static std::vector<int> editOrder, startOrder, moveFrom;
+
+static std::vector<int> boardOrder(const Tab& t) {
+    std::vector<int> o(t.games.size());
+    for (size_t i = 0; i < o.size(); i++) o[i] = (int)i;
+    std::stable_sort(o.begin(), o.end(), [&](int a, int b) {
+        const Spot& sa = boardSpots[t.games[a].path];
+        const Spot& sb = boardSpots[t.games[b].path];
+        return std::make_pair(sa.x, sa.y) < std::make_pair(sb.x, sb.y);
+    });
+    return o;
+}
+
+static void applyOrder(const Tab& t, const std::vector<int>& o) {
+    for (size_t k = 0; k < o.size(); k++) {
+        Spot& s = boardSpots[t.games[o[k]].path];
+        s.x = (int)k;
+        s.y = 0;
+    }
+    layoutBoard(t);
+}
 
 static void editStart(const Tab& t) {
     if (t.games.empty()) return;
@@ -1568,40 +1625,47 @@ static void editStart(const Tab& t) {
     editIdx = t.sel;
     editOrig = boardSpots[t.games[editIdx].path];
     editSpot = editOrig;
+    startOrder = editOrder = moveFrom = boardOrder(t);
 }
 
-static Placed editRect(const Tab& t) { return spanOf(t.games[editIdx], editSpot); }
+static const Placed& editRect(const Tab&) { return board[editIdx]; }
 
-static void editClamp(const Tab& t) {
-    Placed r = editRect(t);
-    editSpot.x = std::max(0, std::min(editSpot.x, std::max(boardCols, BVIEW_COLS) + 2 - r.w));
-    editSpot.y = std::max(0, std::min(editSpot.y, BROWS - r.h));
+// a tile of the same size swaps places; any other is pushed along
+static void moveTo(const Tab& t, int target) {
+    if (target < 0 || target == editIdx || target >= (int)t.games.size()) return;
+    int pe = (int)(std::find(editOrder.begin(), editOrder.end(), editIdx) - editOrder.begin());
+    int pt = (int)(std::find(editOrder.begin(), editOrder.end(), target) - editOrder.begin());
+    if (boardSpots[t.games[target].path].size == editSpot.size) {
+        std::swap(editOrder[pe], editOrder[pt]);
+    } else {
+        editOrder.erase(editOrder.begin() + pe);
+        editOrder.insert(editOrder.begin() + pt, editIdx);
+    }
+    applyOrder(t, editOrder);
+    boardShow(board[editIdx]);
 }
 
-// tiles under the new place give way and find the first free one
 static void editCommit(const Tab& t) {
-    Placed r = editRect(t);
-    for (int j = 0; j < (int)board.size(); j++)
-        if (j != editIdx && overlaps(r, board[j])) boardSpots[t.games[j].path].x = -1;
-    boardSpots[t.games[editIdx].path] = editSpot;
-    layoutBoard(t);
+    applyOrder(t, editOrder);
     saveBoard();
     boardEdit = false;
     boardShow(board[editIdx]);
 }
 
-static void editCancel() {
+static void editCancel(const Tab& t) {
     boardEdit = false;
     editSpot = editOrig;
+    boardSpots[t.games[editIdx].path].size = editOrig.size;
+    applyOrder(t, startOrder);
 }
 
 // the small menu beside the tile
 static const int MENU_W = 330, MENU_ROW = 54, MENU_PAD = 10, MENU_H = 3 * MENU_ROW + 2 * MENU_PAD;
 
 static void tileOnScreen(const Placed& r, int& x, int& y, int& w, int& h) {
-    x = BOARD_X + r.x * BU - (int)boardScroll;
+    x = BOARD_X + r.x * CU - (int)boardScroll;
     y = BOARD_Y + r.y * BU;
-    w = r.w * BU - BGAP;
+    w = r.w * CU - BGAP;
     h = r.h * BU - BGAP;
 }
 
@@ -1616,14 +1680,15 @@ static void menuPos(const Tab& t, int& mx, int& my) {
 
 static void menuSize(const Tab& t, int d) {
     editSpot.size = std::max(0, std::min(2, editSpot.size + d));
-    editClamp(t);
+    boardSpots[t.games[editIdx].path].size = editSpot.size;
+    applyOrder(t, editOrder);
     boardShow(editRect(t));
 }
 
 static void menuPick(const Tab& t) {
     if (menuRow == 1) {
         editMoving = true;
-        moveFrom = editSpot;
+        moveFrom = editOrder;
     } else {
         editCommit(t);
     }
@@ -1667,17 +1732,19 @@ static TouchDrag touch;
 static int boardHit(int px, int py) {
     for (int i = (int)board.size() - 1; i >= 0; i--) {
         const Placed& r = board[i];
-        int x = BOARD_X + r.x * BU - (int)boardScroll, y = BOARD_Y + r.y * BU;
-        if (px >= x && px < x + r.w * BU - BGAP && py >= y && py < y + r.h * BU - BGAP) return i;
+        int x = BOARD_X + r.x * CU - (int)boardScroll, y = BOARD_Y + r.y * BU;
+        if (px >= x && px < x + r.w * CU - BGAP && py >= y && py < y + r.h * BU - BGAP) return i;
     }
     return -1;
 }
 
+// the finger well inside another tile takes the dragged one there
 static void dragSnap(const Tab& t) {
-    int px = touch.x - touch.offX - BOARD_X + (int)boardScroll, py = touch.y - touch.offY - BOARD_Y;
-    editSpot.x = (int)floorf(px / (float)BU + .5f);
-    editSpot.y = (int)floorf(py / (float)BU + .5f);
-    editClamp(t);
+    int i = boardHit(touch.x, touch.y);
+    if (i < 0 || i == editIdx) return;
+    int x, y, w, h;
+    tileOnScreen(board[i], x, y, w, h);
+    if (abs(touch.x - (x + w / 2)) < w * .35f && abs(touch.y - (y + h / 2)) < h * .35f) moveTo(t, i);
 }
 
 // returns buttons the touch stands for (A when a selected tile is tapped)
@@ -1712,10 +1779,10 @@ static uint64_t boardTouch(Tab& t, uint32_t now) {
             }
         }
         if (boardEdit && touch.idx == editIdx) {
-            Placed r = editRect(t);
+            const Placed& r = editRect(t);
             touch.mode = 3;
             editMoving = true;
-            touch.offX = x - (BOARD_X + r.x * BU - (int)boardScroll);
+            touch.offX = x - (BOARD_X + r.x * CU - (int)boardScroll);
             touch.offY = y - (BOARD_Y + r.y * BU);
         }
         return 0;
@@ -1730,9 +1797,10 @@ static uint64_t boardTouch(Tab& t, uint32_t now) {
             t.sel = touch.idx;
             editStart(t);
             editMoving = true;
+            moveFrom = editOrder;
             const Placed& r = board[editIdx];
             touch.mode = 3;
-            touch.offX = touch.sx - (BOARD_X + r.x * BU - (int)boardScroll);
+            touch.offX = touch.sx - (BOARD_X + r.x * CU - (int)boardScroll);
             touch.offY = touch.sy - (BOARD_Y + r.y * BU);
         }
         if (touch.mode == 2) boardScrollT = clampf(touch.scroll0 - (x - touch.sx), 0, boardMaxScroll());
@@ -1771,10 +1839,19 @@ static void drawBoard(Tab& t) {
 
     SDL_Rect clip{0, BOARD_Y - 24, W, BOARD_H + 48};
     SDL_RenderSetClipRect(R, &clip);
-    auto px = [&](const Placed& r, int& x, int& y, int& w, int& h) {
-        x = BOARD_X + r.x * BU - (int)boardScroll;
-        y = BOARD_Y + r.y * BU;
-        w = r.w * BU - BGAP;
+    // tiles glide to a new place rather than jump
+    static std::map<std::string, std::pair<float, float>> glide;
+    auto px = [&](int i, int& x, int& y, int& w, int& h) {
+        const Placed& r = board[i];
+        float tx = (float)(r.x * CU), ty = (float)(r.y * BU);
+        auto it = glide.find(t.games[i].path);
+        if (it == glide.end()) it = glide.emplace(t.games[i].path, std::make_pair(tx, ty)).first;
+        float k = std::min(1.f, dt * 16);
+        it->second.first += (tx - it->second.first) * k;
+        it->second.second += (ty - it->second.second) * k;
+        x = BOARD_X + (int)it->second.first - (int)boardScroll;
+        y = BOARD_Y + (int)it->second.second;
+        w = r.w * CU - BGAP;
         h = r.h * BU - BGAP;
     };
     for (int pass = 0; pass < 2; pass++)  // selected last, on top
@@ -1782,7 +1859,7 @@ static void drawBoard(Tab& t) {
             bool sel = i == t.sel;
             if (sel != (pass == 1) || (boardEdit && i == editIdx)) continue;
             int x, y, w, h;
-            px(board[i], x, y, w, h);
+            px(i, x, y, w, h);
             if (x > W || x + w < 0) continue;
             float e = sel && !boardEdit ? smoothstep(0, 1, pop) : 0;
             int g = (int)(6 * e);
@@ -1792,7 +1869,7 @@ static void drawBoard(Tab& t) {
         }
     if (boardEdit) {
         int x, y, w, h;
-        px(editRect(t), x, y, w, h);
+        px(editIdx, x, y, w, h);
         float pulse = .5f + .5f * sinf(SDL_GetTicks() / 1000.f * 5.f);
         fillRound(x - 4, y - 4, w + 8, h + 8, TILE_R + 4, col::sel, (uint8_t)(70 + 50 * pulse));
         if (touch.on && touch.mode == 3) {
@@ -1805,7 +1882,7 @@ static void drawBoard(Tab& t) {
 }
 
 static void drawBoardDots() {
-    int pages = (int)ceilf((boardCols * BU - BGAP) / (float)BVIEW_W);
+    int pages = (int)ceilf((boardCols * CU - BGAP) / (float)BVIEW_W);
     if (pages < 2) return;
     int cur = (int)(boardScroll / BVIEW_W + .5f);
     if (boardScroll >= boardMaxScroll() - 1) cur = pages - 1;
@@ -1818,7 +1895,7 @@ static void drawGridCaption(Tab& t) {
     const Game* g = currentGame();
     if (!g) return;
     int x = BOARD_X, y = 116;
-    if (System* s = cfg.systemById(g->sysId)) drawChip(x, y + 4, s->shortName, s->color, onColor(s->color));
+    if (System* s = cfg.systemById(g->sysId)) drawChip(x, y + capMidOf(F_L) - 17, s->shortName, s->color, onColor(s->color));  // centred on the title
     drawMarquee(g->title, x + 4, y, F_L, col::ink, BOARD_X + BVIEW_W - x - 4);
 }
 
@@ -2409,10 +2486,110 @@ static void drawFrame() {
     SDL_RenderPresent(R);
 }
 
+// The in-game menu (RetroArch) draws the logo and A/B from pictures we make here,
+// so they look like ours. Raw files: width, height, then ARGB pixels.
+static const PlFontData* plFont = nullptr;
+
+static TTF_Font* openFontAt(int size) {
+    TTF_Font* f = plFont ? TTF_OpenFontRW(SDL_RWFromConstMem(plFont->address, plFont->size), 1, size) : nullptr;
+    if (!f) f = TTF_OpenFont("romfs:/font.ttf", size);
+    return f;
+}
+
+// straight-alpha "over" of a white text surface tinted c, ink centred on (cx, cy)
+static void stampText(std::vector<uint32_t>& px, int S, TTF_Font* f, const char* str, uint32_t c, float cx, float cy,
+                      bool inkCentre) {
+    SDL_Surface* raw = TTF_RenderUTF8_Blended(f, str, SDL_Color{255, 255, 255, 255});
+    if (!raw) return;
+    SDL_Surface* t = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+    SDL_FreeSurface(raw);
+    if (!t) return;
+    // the ink's box, from the pixels themselves
+    int x0 = t->w, y0 = t->h, x1 = -1, y1 = -1;
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->w; x++)
+            if ((((uint32_t*)((uint8_t*)t->pixels + y * t->pitch))[x] >> 24) > 8) {
+                x0 = std::min(x0, x); x1 = std::max(x1, x);
+                y0 = std::min(y0, y); y1 = std::max(y1, y);
+            }
+    if (x1 < 0 || !inkCentre) { x0 = 0; y0 = 0; x1 = t->w - 1; y1 = t->h - 1; }
+    int ox = (int)lroundf(cx - (x0 + x1 + 1) / 2.f), oy = (int)lroundf(cy - (y0 + y1 + 1) / 2.f);
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->w; x++) {
+            int dx = x + ox, dy = y + oy;
+            if (dx < 0 || dy < 0 || dx >= S || dy >= S) continue;
+            float a = (((uint32_t*)((uint8_t*)t->pixels + y * t->pitch))[x] >> 24) / 255.f;
+            if (a <= 0) continue;
+            uint32_t& d = px[dy * S + dx];
+            float da = (d >> 24) / 255.f, oa = a + da * (1 - a);
+            auto ch = [&](int sh) {
+                float sv = ((c >> sh) & 0xFF), dv = ((d >> sh) & 0xFF);
+                return (uint32_t)lroundf((sv * a + dv * da * (1 - a)) / std::max(oa, 1e-6f)) << sh;
+            };
+            d = (uint32_t)lroundf(oa * 255) << 24 | ch(16) | ch(8) | ch(0);
+        }
+    SDL_FreeSurface(t);
+}
+
+static void stampCircle(std::vector<uint32_t>& px, int S, float r, uint32_t c) {
+    float m = S / 2.f;
+    for (int y = 0; y < S; y++)
+        for (int x = 0; x < S; x++) {
+            float a = clampf(r - hypotf(x + .5f - m, y + .5f - m) + .5f, 0, 1);
+            if (a <= 0) continue;
+            uint32_t& d = px[y * S + x];
+            float da = (d >> 24) / 255.f, oa = a + da * (1 - a);
+            auto ch = [&](int sh) {
+                float sv = ((c >> sh) & 0xFF), dv = ((d >> sh) & 0xFF);
+                return (uint32_t)lroundf((sv * a + dv * da * (1 - a)) / oa) << sh;
+            };
+            d = (uint32_t)lroundf(oa * 255) << 24 | ch(16) | ch(8) | ch(0);
+        }
+}
+
+static void writeArt(const std::string& name, const std::vector<uint32_t>& px, int S) {
+    std::string path = std::string(APP_DIR "/menu/") + name + ".argb";
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return;
+    uint32_t hdr[2] = {(uint32_t)S, (uint32_t)S};
+    fwrite(hdr, sizeof hdr, 1, f);
+    fwrite(px.data(), 4, px.size(), f);
+    fclose(f);
+}
+
+static void exportMenuArt() {
+    const int S = 128;
+    const float k = S / 2.f / 26;  // the logo's circle is 26 across its radius
+    mkdirs(APP_DIR "/menu");
+    std::string capPath = romfsPath("fonts/Montserrat-Black.otf");
+    TTF_Font* cap = TTF_OpenFont(capPath.c_str(), (int)lroundf(24 * k));
+    TTF_Font* btn = openFontAt((int)lroundf(fontSizes[F_S] * S / 2.f / GLYPH_R));
+    for (int dark = 0; dark < 2; dark++) {
+        const char* th = dark ? "dark" : "light";
+        uint32_t violet = dark ? mix(col::brand, 0xFFFFFF, .12f) : col::brand;
+        std::vector<uint32_t> px(S * S, 0);
+        stampCircle(px, S, S / 2.f, violet);
+        stampCircle(px, S, S / 2.f - 4 * k, mix(violet, 0x000000, .22f));
+        stampCircle(px, S, S / 2.f - 6 * k, violet);
+        if (cap) stampText(px, S, cap, "Ж", 0xFFFFFF, S / 2.f, S / 2.f, true);
+        writeArt(std::string("logo-") + th, px, S);
+        uint32_t glyph = dark ? 0xFFFFFF : 0x2D2D2D, glyphInk = dark ? 0x2D2D2D : 0xFFFFFF;
+        for (const char* b : {"A", "B"}) {
+            std::fill(px.begin(), px.end(), 0);
+            stampCircle(px, S, S / 2.f, glyph);
+            if (btn) stampText(px, S, btn, b, glyphInk, S / 2.f, S / 2.f, true);
+            writeArt(std::string(b == std::string("A") ? "a-" : "b-") + th, px, S);
+        }
+    }
+    if (cap) TTF_CloseFont(cap);
+    if (btn) TTF_CloseFont(btn);
+}
+
 static bool openFonts() {
     static PlFontData pf;
     bool havePl = R_SUCCEEDED(plInitialize(PlServiceType_User)) &&
                   R_SUCCEEDED(plGetSharedFontByType(&pf, PlSharedFontType_Standard));
+    if (havePl) plFont = &pf;
     for (int i = 0; i < F_COUNT; i++) {
         if (havePl) fonts[i] = TTF_OpenFontRW(SDL_RWFromConstMem(pf.address, pf.size), 1, fontSizes[i]);
         if (!fonts[i]) fonts[i] = TTF_OpenFont("romfs:/font.ttf", fontSizes[i]);
@@ -2468,6 +2645,7 @@ int main(int argc, char** argv) {
         consoleExit(NULL);
         return 0;
     }
+    exportMenuArt();
 
     {
         // old name, move settings over once
@@ -2492,7 +2670,9 @@ int main(int argc, char** argv) {
     }
     cfg.scan();
     buildTabs();
+    loadBoard();
     // back where the last game was started from
+    bool back = false;
     if (FILE* f = fopen(LAST_FILE, "r")) {
         char a[512] = "", b[1024] = "";
         if (fgets(a, sizeof a, f) && fgets(b, sizeof b, f)) {
@@ -2502,12 +2682,13 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < tabs.size(); i++) {
                 if (tabs[i].label != label) continue;
                 for (size_t k = 0; k < tabs[i].games.size(); k++)
-                    if (tabs[i].games[k].path == path) { tabIdx = (int)i; tabs[i].sel = (int)k; }
+                    if (tabs[i].games[k].path == path) { tabIdx = (int)i; tabs[i].sel = (int)k; back = true; }
             }
         }
         fclose(f);
         remove(LAST_FILE);  // only for coming back from a game
     }
+    if (!back) boardHome();
     if (fileExists(ERROR_FILE)) {
         remove(ERROR_FILE);
         showToast(tr("The game could not be started"));
@@ -2530,7 +2711,6 @@ int main(int argc, char** argv) {
 #endif
     uint64_t heldSince = 0, lastRepeat = 0, hHeldSince = 0, hLastRepeat = 0;
     hidInitializeTouchScreen();
-    loadBoard();
     uint32_t lastTicks = SDL_GetTicks();
     bool running = true;
     while (running && appletMainLoop()) {
@@ -2560,14 +2740,14 @@ int main(int argc, char** argv) {
             Tab& t = tabs[tabIdx];
             boardTouch(t, now);
             if (boardEdit && editMoving && !(touch.on && touch.mode == 3)) {
-                editSpot.y += move;
-                editSpot.x += hmove;
-                if (move || hmove) {
-                    editClamp(t);
-                    boardShow(editRect(t));
-                }
+                if (hmove) moveTo(t, boardNeighbor(editIdx, hmove, 0));
+                else if (move) moveTo(t, boardNeighbor(editIdx, 0, move));
                 if (down & (HidNpadButton_A | HidNpadButton_Plus)) editCommit(t);
-                else if (down & HidNpadButton_B) { editSpot = moveFrom; editMoving = false; }
+                else if (down & HidNpadButton_B) {
+                    editOrder = moveFrom;
+                    applyOrder(t, editOrder);
+                    editMoving = false;
+                }
             } else if (boardEdit && !editMoving) {
                 if (move) menuRow = (menuRow + move + 3) % 3;
                 if (hmove && menuRow == 0) menuSize(t, hmove);
@@ -2575,7 +2755,7 @@ int main(int argc, char** argv) {
                 if (down & (HidNpadButton_R | HidNpadButton_ZR)) menuSize(t, 1);
                 if (down & HidNpadButton_A) menuPick(t);
                 else if (down & HidNpadButton_Plus) editCommit(t);
-                else if (down & HidNpadButton_B) editCancel();
+                else if (down & HidNpadButton_B) editCancel(t);
             }
         } else {
         // + (or Y) on Favorites arranges the board; leaving is holding B
@@ -2615,10 +2795,12 @@ int main(int argc, char** argv) {
             if (tabs.size() > 1 && (down & (HidNpadButton_R | HidNpadButton_ZR))) {
                 tabIdx = (tabIdx + 1) % tabs.size();
                 tabSlide = 1;
+                boardHome();
             }
             if (tabs.size() > 1 && (down & (HidNpadButton_L | HidNpadButton_ZL))) {
                 tabIdx = (tabIdx + tabs.size() - 1) % tabs.size();
                 tabSlide = -1;
+                boardHome();
             }
 
             const Game* g = currentGame();

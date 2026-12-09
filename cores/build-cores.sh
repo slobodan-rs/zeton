@@ -37,8 +37,8 @@ WANT=("$@")
 # extra make flags per target; a core that gets them builds in a tree of its own
 declare -A TARGET_FLAGS=()
 if [[ "$TARGET" == switch2 ]]; then
-  # this RetroArch draws with Vulkan, which GLideN64's desktop GL can't use
-  TARGET_FLAGS[mupen64plus_next]="HAVE_PARALLEL_RDP=1"
+  # GLideN64 on GLES 3 until parallel-RDP runs well here
+  TARGET_FLAGS[mupen64plus_next]="GLES=1 GLES3=1 LIBNX=/opt/devkitpro/libounce"
 fi
 
 S="$ROOT/.podman"

@@ -1,0 +1,38 @@
+# Zeton cores
+
+RetroArch 1.22.2 (pinned in `build-cores.sh`), patched and linked with one libretro core per .nro:
+fceumm, snes9x, gambatte, mgba, genesis_plus_gx, mednafen_pce_fast, pcsx_rearmed,
+mupen64plus_next. Fixes a core needs go in `patches/cores/<core>/`.
+
+```
+./build-cores.sh switch1                # all cores, cores/out/switch1/
+./build-cores.sh switch2 snes9x mgba    # only these, cores/out/switch2/
+```
+
+Sources are cloned into `src/` and build logs go to `logs/<target>-<core>.log`. The core libraries
+are built with `platform=libnx` for both consoles. RetroArch itself is built per console:
+`Makefile.libnx` for Switch 1 and `Makefile.libounce HAVE_DYNAMIC=0` (OunceVK) for Switch 2, in a
+separate worktree (`src/RetroArch-switch2`) because both build in-tree.
+
+## The patch
+
+`patches/0001-zeton-runtime.patch` adds `zeton/zeton.c` and a few hooks. It only does anything
+when Zeton started the core, which Zeton signals by writing `sdmc:/config/zeton/return`
+(line 1: Zeton's own path, then `resume=0|1` and `lang=<code>`). Then the core:
+
+- loads `sdmc:/config/zeton/retroarch.cfg` instead of the normal RetroArch config
+- turns off RetroArch's menu and quit combos
+- opens Zeton's pause menu on + and −, drawn as a RetroArch widget
+- handles the hotkeys: − + R save, hold − + L load, − + ZL/ZR 2x speed
+- with `resume=1`, saves an automatic state on exit and loads it on start
+- returns to Zeton on exit instead of hbmenu
+
+Without that file the core behaves exactly like stock RetroArch.
+
+To change the patch, edit `src/RetroArch`, then:
+
+```
+cd src/RetroArch && git add -N zeton && git diff > ../../patches/0001-zeton-runtime.patch
+```
+
+The next `build-cores.sh` run resets both trees and applies it again.

@@ -1,0 +1,4 @@
+# Linux PC preview build environment (matches host Fedora)
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install gcc-c++ make pkgconf-pkg-config SDL2-devel SDL2_ttf-devel SDL2_image-devel libcurl-devel && dnf clean all
+WORKDIR /src

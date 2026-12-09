@@ -1,0 +1,12 @@
+# PC preview build (Linux): make -f Makefile.pc
+CXX      ?= g++
+PKGS     := sdl2 SDL2_ttf SDL2_image libcurl
+CXXFLAGS := -O2 -g -Wall -std=gnu++17 -Isource $(shell pkg-config --cflags $(PKGS))
+LDLIBS   := $(shell pkg-config --libs $(PKGS)) -lm
+
+pc/zeton-pc: $(wildcard source/*.cpp source/*.hpp)
+	@mkdir -p pc
+	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^) $(LDLIBS) -Wl,-rpath,'$$ORIGIN/lib'
+
+clean:
+	rm -rf pc/zeton-pc

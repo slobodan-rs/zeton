@@ -1,0 +1,1155 @@
+diff --git a/Makefile.libnx b/Makefile.libnx
+index 4706be1..cd02957 100644
+--- a/Makefile.libnx
++++ b/Makefile.libnx
+@@ -96,6 +96,9 @@ else
+ endif
+ 
+ include Makefile.common
++
++OBJ     += zeton/zeton.o
++DEFINES += -DHAVE_ZETON
+ BLACKLIST :=
+ 
+ OBJ := $(filter-out $(BLACKLIST),$(OBJ))
+diff --git a/Makefile.libounce b/Makefile.libounce
+index ff763ac..1f79b29 100644
+--- a/Makefile.libounce
++++ b/Makefile.libounce
+@@ -127,6 +127,9 @@ ifeq ($(HAVE_OPENGLES3_2),1)
+ endif
+ 
+ include Makefile.common
++
++OBJ     += zeton/zeton.o
++DEFINES += -DHAVE_ZETON
+ BLACKLIST :=
+ 
+ OBJ := $(filter-out $(BLACKLIST),$(OBJ))
+diff --git a/configuration.c b/configuration.c
+index 0ec236b..889d9bf 100644
+--- a/configuration.c
++++ b/configuration.c
+@@ -41,6 +41,9 @@
+ #include "file_path_special.h"
+ #include "command.h"
+ #include "configuration.h"
++#ifdef HAVE_ZETON
++#include "zeton/zeton.h"
++#endif
+ #include "configuration_baseline.h"
+ #include "gfx/video_views.h"
+ #include "gfx/video_windows.h"
+@@ -9386,6 +9389,9 @@ static bool config_load_file(const char *path, settings_t *settings)
+    if (size_settings)
+       free(size_settings);
+    first_load = false;
++#ifdef HAVE_ZETON
++   zeton_config_apply(settings);
++#endif
+    /* each port's deadzones, from the settings now loaded */
+    input_driver_deadzones_refresh();
+    return true;
+diff --git a/core_option_manager.c b/core_option_manager.c
+index 232b409..6a86e14 100644
+--- a/core_option_manager.c
++++ b/core_option_manager.c
+@@ -30,6 +30,9 @@
+ #include "msg_hash.h"
+ #include "verbosity.h"
+ #include "ui/ui_companion_driver.h"
++#ifdef HAVE_ZETON
++#include "zeton/zeton.h"
++#endif
+ 
+ /* Serials are never reused while the counter lasts, across managers
+  * too, so a layout read from a freed manager never matches a new one */
+@@ -1161,6 +1164,15 @@ static bool core_option_manager_parse_option(
+       }
+    }
+ 
++#ifdef HAVE_ZETON
++   {
++      const char *forced = zeton_core_option(option->key);
++      for (i = 0; forced && i < option->vals->size; i++)
++         if (string_is_equal(option->vals->elems[i].data, forced))
++            option->default_index = option->index = i;
++   }
++#endif
++
+    return true;
+ }
+ 
+diff --git a/frontend/drivers/platform_switch.c b/frontend/drivers/platform_switch.c
+index e37785f..74207b3 100644
+--- a/frontend/drivers/platform_switch.c
++++ b/frontend/drivers/platform_switch.c
+@@ -64,6 +64,9 @@
+ #define SD_PREFIX
+ #include "../../gfx/common/switch_defines.h"
+ #include <compat/strl.h>
++#ifdef HAVE_ZETON
++#include "../../zeton/zeton.h"
++#endif
+ 
+ #if defined(DEBUG) && defined(__SWITCH2__)
+ void libnx_crash_handler_init(void);
+@@ -585,6 +588,9 @@ static void frontend_switch_get_env(
+          g_defaults.dirs[DEFAULT_DIR_PORT],
+          FILE_PATH_MAIN_CONFIG,
+          sizeof(g_defaults.path_config));
++#if defined(HAVE_ZETON) && !defined(IS_SALAMANDER)
++   zeton_env_init(g_defaults.path_config, sizeof(g_defaults.path_config));
++#endif
+ 
+ #ifndef IS_SALAMANDER
+    dir_check_defaults("custom.ini");
+@@ -595,6 +601,10 @@ static void frontend_switch_deinit(void *data)
+ {
+    (void)data;
+ 
++#if defined(HAVE_ZETON) && !defined(IS_SALAMANDER)
++   zeton_deinit();
++#endif
++
+ #ifndef __SWITCH2__
+    nifmExit();
+ #endif
+diff --git a/gfx/gfx_widgets.c b/gfx/gfx_widgets.c
+index dca99dc..43a63af 100644
+--- a/gfx/gfx_widgets.c
++++ b/gfx/gfx_widgets.c
+@@ -32,6 +32,9 @@
+ #include <compat/strl.h>
+ 
+ #include "gfx_display.h"
++#ifdef HAVE_ZETON
++#include "../zeton/zeton.h"
++#endif
+ #include "gfx_widgets.h"
+ #include "font_driver.h"
+ #if defined(_WIN32) && !defined(_XBOX) && !defined(__WINRT__)
+@@ -136,6 +139,9 @@ static const gfx_widget_t* const widgets[] = {
+    &gfx_widget_progress_message,
+    &gfx_widget_load_content_animation,
+    &gfx_widget_camera_pip
++#ifdef HAVE_ZETON
++   , &gfx_widget_zeton
++#endif
+ };
+ 
+ #if defined(HAVE_MENU) && defined(HAVE_XMB)
+@@ -720,6 +726,12 @@ void gfx_widgets_msg_queue_push(
+ {
+    dispgfx_widget_t *p_dispwidget = &dispwidget_st;
+ 
++#ifdef HAVE_ZETON
++   /* Zeton shows its own messages */
++   if (zeton_quiet())
++      return;
++#endif
++
+    /* A plain message touches only the pending ring and the widget it
+     * allocates, which the consumer measures */
+    if (!task)
+diff --git a/gfx/gfx_widgets.h b/gfx/gfx_widgets.h
+index 77b90f3..2f694d4 100644
+--- a/gfx/gfx_widgets.h
++++ b/gfx/gfx_widgets.h
+@@ -574,6 +574,9 @@ extern const gfx_widget_t gfx_widget_libretro_message;
+ extern const gfx_widget_t gfx_widget_progress_message;
+ extern const gfx_widget_t gfx_widget_load_content_animation;
+ extern const gfx_widget_t gfx_widget_camera_pip;
++#ifdef HAVE_ZETON
++extern const gfx_widget_t gfx_widget_zeton;
++#endif
+ 
+ /* Main thread, once a frame: the camera's picture-in-picture over
+  * running content, fed while the settings ask for it and a widget pass
+diff --git a/runloop.c b/runloop.c
+index 5d31b87..d7de8f7 100644
+--- a/runloop.c
++++ b/runloop.c
+@@ -139,6 +139,9 @@ bool android_get_vfs_authorized_locations(
+ 
+ #include "runtime_file.h"
+ #include "runloop.h"
++#ifdef HAVE_ZETON
++#include "zeton/zeton.h"
++#endif
+ #include "core_instance.h"
+ #include "calendar_time.h"
+ #include "camera/camera_driver.h"
+@@ -10397,6 +10400,11 @@ int runloop_iterate(void)
+       return 1;
+    }
+ 
++#ifdef HAVE_ZETON
++   if (zeton_iterate())
++      return 1;
++#endif
++
+    /* A video driver that lost its GPU device - a TDR on Windows, a GPU
+     * reset elsewhere - sets this from whichever thread saw it, and
+     * nothing it does on that device works from then on: every frame
+diff --git a/zeton/zeton.c b/zeton/zeton.c
+new file mode 100644
+index 0000000..511706d
+--- /dev/null
++++ b/zeton/zeton.c
+@@ -0,0 +1,923 @@
++#include <stdio.h>
++#include <string.h>
++#include <math.h>
++
++#include <switch.h>
++
++#include <file/file_path.h>
++#include <string/stdstring.h>
++
++#include "zeton.h"
++#include "../configuration.h"
++#include "../command.h"
++#include "../paths.h"
++#include "../runloop.h"
++#include "../verbosity.h"
++#include "../input/input_defines.h"
++#include "../gfx/video_driver.h"
++#include "../gfx/gfx_display.h"
++#include "../gfx/gfx_widgets.h"
++#include "../gfx/gfx_surface.h"
++#include "../gfx/font_driver.h"
++#ifdef HAVE_MENU
++#include "../menu/menu_driver.h"
++#endif
++
++#define ZETON_BRAND   0x7B5CFF
++#define ZETON_TEX_R   32
++#define ZETON_TEX     (ZETON_TEX_R * 2 + 2)
++#define ZETON_BLUR    256
++#define ZETON_BLUR_R  1
++#define ZETON_FS      zeton_st.fs
++
++enum zeton_item
++{
++   ZETON_RESUME = 0,
++   ZETON_SAVE,
++   ZETON_LOAD,
++   ZETON_RESTART,
++   ZETON_EXIT,
++   ZETON_ITEM_LAST
++};
++
++enum zeton_text
++{
++   ZETON_T_BACK = ZETON_ITEM_LAST,
++   ZETON_T_SELECT,
++   ZETON_T_SLOT,
++   ZETON_T_SAVED,
++   ZETON_T_LOADED,
++   ZETON_T_EMPTY,
++   ZETON_T_HOLD_LOAD,
++   ZETON_T_LAST
++};
++
++static const char *const zeton_langs[] = { "en", "sr", "ru", "it", "fr", "es" };
++#define ZETON_LANG_COUNT (sizeof(zeton_langs) / sizeof(zeton_langs[0]))
++
++static const char *const zeton_text[ZETON_LANG_COUNT][ZETON_T_LAST] = {
++   { "Resume",
++     "Save Game",
++     "Load Game",
++     "Restart",
++     "Exit Game",
++     "Back",
++     "Select",
++     "Slot %d",
++     "Saved to slot %d",
++     "Loaded from slot %d",
++     "Slot %d is empty",
++     "Hold to load slot %d" },
++   { "\xD0\x9D\xD0\xB0\xD1\x81\xD1\x82\xD0\xB0\xD0\xB2\xD0\xB8",
++     "\xD0\xA1\xD0\xB0\xD1\x87\xD1\x83\xD0\xB2\xD0\xB0\xD1\x98 \xD0\xB8\xD0\xB3\xD1\x80\xD1\x83",
++     "\xD0\xA3\xD1\x87\xD0\xB8\xD1\x82\xD0\xB0\xD1\x98 \xD0\xB8\xD0\xB3\xD1\x80\xD1\x83",
++     "\xD0\x9F\xD0\xBE\xD1\x87\xD0\xBD\xD0\xB8 \xD0\xB8\xD1\x81\xD0\xBF\xD0\xBE\xD1\x87\xD0\xB5\xD1\x82\xD0\xBA\xD0\xB0",
++     "\xD0\x98\xD0\xB7\xD0\xB0\xD1\x92\xD0\xB8 \xD0\xB8\xD0\xB7 \xD0\xB8\xD0\xB3\xD1\x80\xD0\xB5",
++     "\xD0\x9D\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xB4",
++     "\xD0\x98\xD0\xB7\xD0\xB0\xD0\xB1\xD0\xB5\xD1\x80\xD0\xB8",
++     "\xD0\xA1\xD0\xBB\xD0\xBE\xD1\x82 %d",
++     "\xD0\xA1\xD0\xB0\xD1\x87\xD1\x83\xD0\xB2\xD0\xB0\xD0\xBD\xD0\xBE \xD1\x83 \xD1\x81\xD0\xBB\xD0\xBE\xD1\x82 %d",
++     "\xD0\xA3\xD1\x87\xD0\xB8\xD1\x82\xD0\xB0\xD0\xBD\xD0\xBE \xD0\xB8\xD0\xB7 \xD1\x81\xD0\xBB\xD0\xBE\xD1\x82\xD0\xB0 %d",
++     "\xD0\xA1\xD0\xBB\xD0\xBE\xD1\x82 %d \xD1\x98\xD0\xB5 \xD0\xBF\xD1\x80\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xBD",
++     "\xD0\x94\xD1\x80\xD0\xB6\xD0\xB8 \xD0\xB4\xD0\xB0 \xD1\x83\xD1\x87\xD0\xB8\xD1\x82\xD0\xB0\xD1\x88 \xD1\x81\xD0\xBB\xD0\xBE\xD1\x82 %d" },
++   { "\xD0\x9F\xD1\x80\xD0\xBE\xD0\xB4\xD0\xBE\xD0\xBB\xD0\xB6\xD0\xB8\xD1\x82\xD1\x8C",
++     "\xD0\xA1\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB8\xD0\xB3\xD1\x80\xD1\x83",
++     "\xD0\x97\xD0\xB0\xD0\xB3\xD1\x80\xD1\x83\xD0\xB7\xD0\xB8\xD1\x82\xD1\x8C \xD0\xB8\xD0\xB3\xD1\x80\xD1\x83",
++     "\xD0\x9D\xD0\xB0\xD1\x87\xD0\xB0\xD1\x82\xD1\x8C \xD0\xB7\xD0\xB0\xD0\xBD\xD0\xBE\xD0\xB2\xD0\xBE",
++     "\xD0\x92\xD1\x8B\xD0\xB9\xD1\x82\xD0\xB8 \xD0\xB8\xD0\xB7 \xD0\xB8\xD0\xB3\xD1\x80\xD1\x8B",
++     "\xD0\x9D\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xB4",
++     "\xD0\x92\xD1\x8B\xD0\xB1\xD1\x80\xD0\xB0\xD1\x82\xD1\x8C",
++     "\xD0\xA1\xD0\xBB\xD0\xBE\xD1\x82 %d",
++     "\xD0\xA1\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBD\xD0\xBE \xD0\xB2 \xD1\x81\xD0\xBB\xD0\xBE\xD1\x82 %d",
++     "\xD0\x97\xD0\xB0\xD0\xB3\xD1\x80\xD1\x83\xD0\xB6\xD0\xB5\xD0\xBD\xD0\xBE \xD0\xB8\xD0\xB7 \xD1\x81\xD0\xBB\xD0\xBE\xD1\x82\xD0\xB0 %d",
++     "\xD0\xA1\xD0\xBB\xD0\xBE\xD1\x82 %d \xD0\xBF\xD1\x83\xD1\x81\xD1\x82",
++     "\xD0\xA3\xD0\xB4\xD0\xB5\xD1\x80\xD0\xB6\xD0\xB8\xD0\xB2\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB5, \xD1\x87\xD1\x82\xD0\xBE\xD0\xB1\xD1\x8B \xD0\xB7\xD0\xB0\xD0\xB3\xD1\x80\xD1\x83\xD0\xB7\xD0\xB8\xD1\x82\xD1\x8C \xD1\x81\xD0\xBB\xD0\xBE\xD1\x82 %d" },
++   { "Riprendi",
++     "Salva partita",
++     "Carica partita",
++     "Ricomincia",
++     "Esci dal gioco",
++     "Indietro",
++     "Seleziona",
++     "Slot %d",
++     "Salvato nello slot %d",
++     "Caricato dallo slot %d",
++     "Lo slot %d \xC3\xA8 vuoto",
++     "Tieni premuto per caricare lo slot %d" },
++   { "Reprendre",
++     "Sauvegarder",
++     "Charger",
++     "Recommencer",
++     "Quitter le jeu",
++     "Retour",
++     "Valider",
++     "Emplacement %d",
++     "Sauvegard\xC3\xA9 dans l'emplacement %d",
++     "Charg\xC3\xA9 depuis l'emplacement %d",
++     "L'emplacement %d est vide",
++     "Maintenez pour charger l'emplacement %d" },
++   { "Continuar",
++     "Guardar partida",
++     "Cargar partida",
++     "Reiniciar",
++     "Salir del juego",
++     "Atr\xC3\xA1s",
++     "Aceptar",
++     "Ranura %d",
++     "Guardado en la ranura %d",
++     "Cargado de la ranura %d",
++     "La ranura %d est\xC3\xA1 vac\xC3\xAD" "a",
++     "Mant\xC3\xA9n pulsado para cargar la ranura %d" }
++};
++
++static struct
++{
++   PadState pad;
++   uintptr_t round_tex;
++   uintptr_t blur_tex;
++   uint32_t blur_px[ZETON_BLUR * ZETON_BLUR];
++   unsigned blur_w, blur_h;
++   bool blur_ready;
++   char title[128];
++   unsigned sel;
++   unsigned lang;
++   bool active;
++   bool resume;
++   bool integer;
++   bool dark;
++   bool pad_ready;
++   bool open;
++   bool armed;   /* + and - released since the menu closed */
++   char toast[128];
++   unsigned toast_frames;
++   unsigned hold;
++   unsigned menu_frames; /* RetroArch's menu up: the game did not start */
++   float fs;     /* menu text against the widget fonts, set each frame */
++} zeton_st;
++
++#define ZETON_TOAST_FRAMES 100
++#define ZETON_FADE_FRAMES  15
++#define ZETON_HOLD_FRAMES  30
++
++static void zeton_color(float *c, uint32_t rgb, float a)
++{
++   int i;
++   for (i = 0; i < 4; i++)
++   {
++      c[i * 4 + 0] = ((rgb >> 16) & 0xFF) / 255.0f;
++      c[i * 4 + 1] = ((rgb >>  8) & 0xFF) / 255.0f;
++      c[i * 4 + 2] = ( rgb        & 0xFF) / 255.0f;
++      c[i * 4 + 3] = a;
++   }
++}
++
++/* the console's own font: has Cyrillic and does not need RetroArch's assets */
++static void zeton_font_copy(void)
++{
++   PlFontData font;
++   FILE *f;
++
++   if (R_FAILED(plInitialize(PlServiceType_User)))
++      return;
++   if (     R_SUCCEEDED(plGetSharedFontByType(&font, PlSharedFontType_Standard))
++         && path_get_size(ZETON_FONT) != (int64_t)font.size
++         && (f = fopen(ZETON_FONT, "wb")))
++   {
++      fwrite(font.address, 1, font.size, f);
++      fclose(f);
++   }
++   plExit();
++}
++
++void zeton_env_init(char *path_config, size_t size)
++{
++   char line[PATH_MAX_LENGTH];
++   ColorSetId theme = ColorSetId_Light;
++   FILE *f          = fopen(ZETON_RETURN_FILE, "r");
++
++   if (!f)
++      return;
++   zeton_st.active = true;
++   zeton_st.armed  = true;
++   if (fgets(line, sizeof(line), f))
++   {
++      while (fgets(line, sizeof(line), f))
++      {
++         if (string_starts_with_size(line, "resume=", STRLEN_CONST("resume=")))
++            zeton_st.resume = line[STRLEN_CONST("resume=")] == '1';
++         else if (string_starts_with_size(line, "integer=", STRLEN_CONST("integer=")))
++            zeton_st.integer = line[STRLEN_CONST("integer=")] == '1';
++         else if (string_starts_with_size(line, "lang=", STRLEN_CONST("lang=")))
++         {
++            unsigned i;
++            for (i = 0; i < ZETON_LANG_COUNT; i++)
++               if (string_starts_with_size(line + STRLEN_CONST("lang="),
++                        zeton_langs[i], 2))
++                  zeton_st.lang = i;
++         }
++      }
++   }
++   fclose(f);
++
++   if (R_SUCCEEDED(setsysInitialize()))
++   {
++      if (R_SUCCEEDED(setsysGetColorSetId(&theme)))
++         zeton_st.dark = theme == ColorSetId_Dark;
++      setsysExit();
++   }
++
++   zeton_font_copy();
++   strlcpy(path_config, ZETON_CONFIG, size);
++}
++
++void zeton_config_apply(settings_t *settings)
++{
++   if (!zeton_st.active)
++      return;
++   settings->uints.input_menu_toggle_gamepad_combo = INPUT_COMBO_NONE;
++   settings->uints.input_quit_gamepad_combo        = INPUT_COMBO_NONE;
++   settings->bools.confirm_quit                    = false;
++   settings->bools.savestate_auto_save             = zeton_st.resume;
++   settings->bools.savestate_auto_load             = zeton_st.resume;
++   settings->floats.fastforward_ratio              = 2.0f;
++   settings->bools.video_scale_integer             = zeton_st.integer;
++   /* while Zeton is in testing: a log next to the config, one file, kept until the next start */
++   verbosity_enable();
++   settings->bools.log_to_file           = true;
++   settings->bools.log_to_file_timestamp = false;
++   strlcpy(settings->paths.log_dir, ZETON_LOG_DIR, sizeof(settings->paths.log_dir));
++   path_mkdir(ZETON_LOG_DIR);
++   if (path_is_valid(ZETON_FONT))
++      strlcpy(settings->paths.path_font, ZETON_FONT, sizeof(settings->paths.path_font));
++   /* we show our own, translated */
++   settings->bools.notification_show_save_state    = false;
++   settings->bools.menu_show_load_content_animation = false;
++}
++
++/* 3D cores' internal resolution: the Switch 2 has the GPU and the
++ * 1080p panel for 1440x1080 and the CPU for PS1 at twice the resolution */
++const char *zeton_core_option(const char *key)
++{
++   static const char *const opts[][2] = {
++#ifdef __SWITCH2__
++      /* RetroArch here draws with Vulkan, GLideN64 needs desktop GL */
++      { "mupen64plus-rdp-plugin",               "parallel"  },
++      { "mupen64plus-parallel-rdp-upscaling",   "2x"        },
++      { "mupen64plus-43screensize",             "1440x1080" },
++      { "pcsx_rearmed_neon_enhancement_enable", "enabled"   },
++#else
++      { "mupen64plus-43screensize",             "640x480"   },
++      { "pcsx_rearmed_neon_enhancement_enable", "disabled"  },
++#endif
++   };
++   size_t i;
++   if (!zeton_st.active || !key)
++      return NULL;
++   for (i = 0; i < sizeof(opts) / sizeof(opts[0]); i++)
++      if (string_is_equal(key, opts[i][0]))
++         return opts[i][1];
++   return NULL;
++}
++
++bool zeton_quiet(void)
++{
++   return zeton_st.active;
++}
++
++static bool zeton_fast(void)
++{
++   return (runloop_state_get_ptr()->flags & RUNLOOP_FLAG_FASTMOTION) != 0;
++}
++
++static uint32_t zeton_pixel(const uint8_t *row, unsigned x, enum retro_pixel_format fmt)
++{
++   uint32_t c;
++   if (fmt == RETRO_PIXEL_FORMAT_XRGB8888)
++      return ((const uint32_t*)row)[x] & 0xFFFFFF;
++   c = ((const uint16_t*)row)[x];
++   if (fmt == RETRO_PIXEL_FORMAT_RGB565)
++      return (((c >> 11) & 0x1F) * 255 / 31) << 16
++           | (((c >>  5) & 0x3F) * 255 / 63) << 8
++           |  ((c        & 0x1F) * 255 / 31);
++   return (((c >> 10) & 0x1F) * 255 / 31) << 16
++        | (((c >>  5) & 0x1F) * 255 / 31) << 8
++        |  ((c        & 0x1F) * 255 / 31);
++}
++
++/* two box passes each way on a small copy; the GPU's linear filter
++ * smooths it further when it is stretched over the screen */
++static void zeton_blur_pass(uint32_t *px, unsigned w, unsigned h, unsigned step, unsigned n)
++{
++   static uint32_t tmp[ZETON_BLUR];
++   unsigned i, j, k, c;
++   for (j = 0; j < (step == 1 ? h : w); j++)
++   {
++      uint32_t *line = px + (step == 1 ? j * w : j);
++      for (i = 0; i < n; i++)
++      {
++         unsigned sum[3] = {0, 0, 0}, cnt = 0;
++         for (k = (i < ZETON_BLUR_R ? 0 : i - ZETON_BLUR_R); k <= i + ZETON_BLUR_R && k < n; k++, cnt++)
++            for (c = 0; c < 3; c++)
++               sum[c] += (line[k * step] >> (16 - 8 * c)) & 0xFF;
++         tmp[i] = (sum[0] / cnt) << 16 | (sum[1] / cnt) << 8 | (sum[2] / cnt);
++      }
++      for (i = 0; i < n; i++)
++         line[i * step] = tmp[i];
++   }
++}
++
++static void zeton_blur_capture(void *userdata, const void *data, unsigned dims, size_t pitch)
++{
++   enum retro_pixel_format fmt = video_state_get_ptr()->pix_fmt;
++   unsigned sw = VIDEO_SCALE_W(dims), sh = VIDEO_SCALE_H(dims);
++   unsigned w, h, x, y, i, sx, sy;
++
++   if (!data || !sw || !sh || (fmt != RETRO_PIXEL_FORMAT_XRGB8888
++         && fmt != RETRO_PIXEL_FORMAT_RGB565 && fmt != RETRO_PIXEL_FORMAT_0RGB1555))
++      return;
++   w = ZETON_BLUR;
++   h = sh * ZETON_BLUR / sw;
++   if (h > ZETON_BLUR)
++   {
++      h = ZETON_BLUR;
++      w = sw * ZETON_BLUR / sh;
++   }
++   if (w < 8 || h < 8)
++      return;
++
++   /* average 4x4 samples per texel */
++   for (y = 0; y < h; y++)
++      for (x = 0; x < w; x++)
++      {
++         unsigned r = 0, g = 0, b = 0;
++         for (sy = 0; sy < 4; sy++)
++            for (sx = 0; sx < 4; sx++)
++            {
++               const uint8_t *row = (const uint8_t*)data
++                  + (size_t)((y * 4 + sy) * sh / (h * 4)) * pitch;
++               uint32_t c = zeton_pixel(row, (x * 4 + sx) * sw / (w * 4), fmt);
++               r += (c >> 16) & 0xFF;
++               g += (c >> 8) & 0xFF;
++               b += c & 0xFF;
++            }
++         zeton_st.blur_px[y * w + x] = (r / 16) << 16 | (g / 16) << 8 | (b / 16);
++      }
++   for (i = 0; i < 2; i++)
++   {
++      zeton_blur_pass(zeton_st.blur_px, w, h, 1, w);
++      zeton_blur_pass(zeton_st.blur_px, w, h, w, h);
++   }
++   zeton_st.blur_w     = w;
++   zeton_st.blur_h     = h;
++   zeton_st.blur_ready = true;
++}
++
++static void zeton_toast(unsigned text)
++{
++   snprintf(zeton_st.toast, sizeof(zeton_st.toast),
++         zeton_text[zeton_st.lang][text], config_get_ptr()->ints.state_slot);
++   zeton_st.toast_frames = ZETON_TOAST_FRAMES;
++}
++
++static void zeton_save(void)
++{
++   if (command_event(CMD_EVENT_SAVE_STATE, NULL))
++      zeton_toast(ZETON_T_SAVED);
++}
++
++static void zeton_load(void)
++{
++   char path[PATH_MAX_LENGTH];
++   if (     !runloop_get_current_savestate_path(path, sizeof(path))
++         || !path_is_valid(path))
++      zeton_toast(ZETON_T_EMPTY);
++   else if (command_event(CMD_EVENT_LOAD_STATE, NULL))
++      zeton_toast(ZETON_T_LOADED);
++}
++
++static void zeton_close(void)
++{
++   zeton_st.open  = false;
++   zeton_st.armed = false;
++   command_event(CMD_EVENT_AUDIO_START, NULL);
++}
++
++static void zeton_activate(void)
++{
++   unsigned item = zeton_st.sel;
++   zeton_close();
++   switch (item)
++   {
++      case ZETON_SAVE:
++         zeton_save();
++         break;
++      case ZETON_LOAD:
++         zeton_load();
++         break;
++      case ZETON_RESTART:
++         command_event(CMD_EVENT_RESET, NULL);
++         break;
++      case ZETON_EXIT:
++         command_event(CMD_EVENT_QUIT, NULL);
++         break;
++      default:
++         break;
++   }
++}
++
++bool zeton_iterate(void)
++{
++   u64 held, down;
++   settings_t *settings;
++
++   if (!zeton_st.active)
++      return false;
++   if (!zeton_st.pad_ready)
++   {
++      padInitializeAny(&zeton_st.pad);
++      zeton_st.pad_ready = true;
++   }
++   padUpdate(&zeton_st.pad);
++   held = padGetButtons(&zeton_st.pad);
++   down = padGetButtonsDown(&zeton_st.pad);
++
++#ifdef HAVE_MENU
++   /* content that fails to load leaves RetroArch's menu; go back with a note instead */
++   if (menu_state_get_ptr()->flags & MENU_ST_FLAG_ALIVE)
++   {
++      if (++zeton_st.menu_frames == 30)
++      {
++         FILE *f = fopen(ZETON_ERROR_FILE, "w");
++         if (f)
++         {
++            fputs("load\n", f);
++            fclose(f);
++         }
++         command_event(CMD_EVENT_QUIT, NULL);
++      }
++      return false;
++   }
++#endif
++
++   if (!zeton_st.open)
++   {
++      bool minus = (held & HidNpadButton_Minus) && !(held & HidNpadButton_Plus);
++      if (zeton_st.toast_frames)
++         zeton_st.toast_frames--;
++      if (minus && (down & (HidNpadButton_ZL | HidNpadButton_ZR)))
++         runloop_set_fastmotion(!zeton_fast());
++      if (minus && (down & HidNpadButton_R))
++         zeton_save();
++      if (minus && (held & HidNpadButton_L))
++      {
++         if (zeton_st.hold < ZETON_HOLD_FRAMES && ++zeton_st.hold == ZETON_HOLD_FRAMES)
++            zeton_load();
++      }
++      else
++         zeton_st.hold = 0;
++      if (!(held & (HidNpadButton_Plus | HidNpadButton_Minus)))
++         zeton_st.armed = true;
++      if (     zeton_st.armed
++            && (held & HidNpadButton_Plus)
++            && (held & HidNpadButton_Minus))
++      {
++         const char *base = path_get(RARCH_PATH_BASENAME);
++         zeton_st.open    = true;
++         zeton_st.sel     = ZETON_RESUME;
++         strlcpy(zeton_st.title, base ? path_basename(base) : "",
++               sizeof(zeton_st.title));
++         if (zeton_fast())
++            runloop_set_fastmotion(false);
++         command_event(CMD_EVENT_AUDIO_STOP, NULL);
++         zeton_st.blur_ready = false;
++         video_driver_cached_frame_read(NULL, zeton_blur_capture);
++      }
++      else
++         return false;
++   }
++   else
++   {
++      settings = config_get_ptr();
++      if (down & HidNpadButton_AnyUp)
++         zeton_st.sel = (zeton_st.sel + ZETON_ITEM_LAST - 1) % ZETON_ITEM_LAST;
++      else if (down & HidNpadButton_AnyDown)
++         zeton_st.sel = (zeton_st.sel + 1) % ZETON_ITEM_LAST;
++      else if (   (zeton_st.sel == ZETON_SAVE || zeton_st.sel == ZETON_LOAD)
++               && (down & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)))
++      {
++         int slot = settings->ints.state_slot
++            + ((down & HidNpadButton_AnyRight) ? 1 : -1);
++         if (slot < 0)
++            slot = 9;
++         else if (slot > 9)
++            slot = 0;
++         configuration_set_int(settings, settings->ints.state_slot, slot);
++      }
++      else if (down & HidNpadButton_A)
++      {
++         zeton_activate();
++         return true;
++      }
++      else if (down & (HidNpadButton_B | HidNpadButton_Plus | HidNpadButton_Minus))
++      {
++         zeton_close();
++         return true;
++      }
++   }
++
++   video_driver_cached_frame();
++   return true;
++}
++
++void zeton_deinit(void)
++{
++   char path[PATH_MAX_LENGTH];
++   size_t n;
++   FILE *f = fopen(ZETON_RETURN_FILE, "r");
++
++   if (!f)
++      return;
++   path[0] = '\0';
++   if (!fgets(path, sizeof(path), f))
++      path[0] = '\0';
++   fclose(f);
++   remove(ZETON_RETURN_FILE);
++   n = strlen(path);
++   while (n > 0 && (path[n - 1] == '\n' || path[n - 1] == '\r' || path[n - 1] == ' '))
++      path[--n] = '\0';
++   if (n > 0 && envHasNextLoad())
++      envSetNextLoad(path, path);
++}
++
++static void zeton_widget_context_reset(bool is_threaded,
++      unsigned dims, bool fullscreen,
++      const char *dir_assets, char *font_path,
++      char *menu_png_path, char *widgets_png_path)
++{
++   static uint32_t px[ZETON_TEX * ZETON_TEX];
++   struct texture_image img;
++   int x, y;
++   const float c = ZETON_TEX / 2.0f;
++
++   for (y = 0; y < ZETON_TEX; y++)
++      for (x = 0; x < ZETON_TEX; x++)
++      {
++         float dx = fabsf(x + 0.5f - c) - 1.0f;
++         float dy = fabsf(y + 0.5f - c) - 1.0f;
++         float d, a;
++         if (dx < 0.0f)
++            dx = 0.0f;
++         if (dy < 0.0f)
++            dy = 0.0f;
++         d = sqrtf(dx * dx + dy * dy) - (ZETON_TEX_R - 0.5f);
++         a = 0.5f - d;
++         if (a < 0.0f)
++            a = 0.0f;
++         else if (a > 1.0f)
++            a = 1.0f;
++         px[y * ZETON_TEX + x] = ((uint32_t)(a * 255.0f + 0.5f) << 24) | 0xFFFFFF;
++      }
++   memset(&img, 0, sizeof(img));
++   img.pixels        = px;
++   img.width         = ZETON_TEX;
++   img.height        = ZETON_TEX;
++   img.supports_rgba = gfx_surface_wants_rgba();
++   video_driver_texture_load(&img, TEXTURE_FILTER_LINEAR, &zeton_st.round_tex);
++}
++
++static void zeton_widget_context_destroy(void)
++{
++   if (zeton_st.round_tex)
++      video_driver_texture_unload(&zeton_st.round_tex);
++   zeton_st.round_tex = 0;
++   if (zeton_st.blur_tex)
++      video_driver_texture_unload(&zeton_st.blur_tex);
++   zeton_st.blur_tex = 0;
++}
++
++static void zeton_round(gfx_display_t *p_disp, void *userdata,
++      unsigned dims, math_matrix_4x4 *mat,
++      float x, float y, float w, float h, float r, float *color)
++{
++   if (!zeton_st.round_tex)
++   {
++      gfx_display_draw_quad(p_disp, userdata, dims, x, y,
++            VIDEO_SCALE_PACK((unsigned)w, (unsigned)h), dims, color, NULL);
++      return;
++   }
++   /* the slice is placed by the bottom of its top corner */
++   {
++      float k = r / ZETON_TEX_R;
++      if (k > w / ZETON_TEX)
++         k = w / ZETON_TEX;
++      if (k > h / ZETON_TEX)
++         k = h / ZETON_TEX;
++      y += ZETON_TEX_R * k;
++   }
++   gfx_display_draw_texture_slice(p_disp, userdata, dims, x, y,
++         VIDEO_SCALE_PACK(ZETON_TEX, ZETON_TEX),
++         VIDEO_SCALE_PACK((unsigned)w, (unsigned)h),
++         dims, color, ZETON_TEX_R, r / ZETON_TEX_R,
++         zeton_st.round_tex, mat);
++}
++
++static void zeton_fit(void *font, float k, const char *in, float max_w,
++      char *out, size_t size)
++{
++   size_t n;
++   strlcpy(out, in, size);
++   if (!font || font_driver_get_message_width(font, out, strlen(out), k) <= max_w)
++      return;
++   n = strlen(out);
++   while (n > 0)
++   {
++      do
++         n--;
++      while (n > 0 && ((unsigned char)out[n] & 0xC0) == 0x80);
++      while (n > 0 && out[n - 1] == ' ')
++         n--;
++      if (n + 4 > size)
++         continue;
++      memcpy(out + n, "...", 4);
++      if (font_driver_get_message_width(font, out, strlen(out), k) <= max_w)
++         return;
++   }
++}
++
++/* text whose middle is at mid, scaled by k */
++static void zeton_draw_text(gfx_widget_font_data_t *f, const char *t,
++      float x, float mid, float k, unsigned dims, uint32_t color,
++      enum text_alignment align)
++{
++   gfx_display_draw_text(f->font, t, x, mid + f->line_centre_offset * k,
++         dims, color, align, k, false, 0.0f, true);
++   f->usage_count++;
++}
++
++static void zeton_draw_toast(gfx_display_t *p_disp, void *userdata,
++      unsigned dims, math_matrix_4x4 *mat, gfx_widget_font_data_t *font,
++      float vw, float s, uint32_t panel_rgb, uint32_t ink)
++{
++   char hold_txt[128];
++   const char *txt = zeton_st.toast;
++   float progress  = -1.0f;
++   float a         = 1.0f;
++   float col[16];
++   float tw, pw, ph, px, py, pad;
++
++   if (zeton_st.hold > 0 && zeton_st.hold < ZETON_HOLD_FRAMES)
++   {
++      snprintf(hold_txt, sizeof(hold_txt), zeton_text[zeton_st.lang][ZETON_T_HOLD_LOAD],
++            config_get_ptr()->ints.state_slot);
++      txt      = hold_txt;
++      progress = (float)zeton_st.hold / ZETON_HOLD_FRAMES;
++   }
++   else if (zeton_st.toast_frames)
++   {
++      if (zeton_st.toast_frames < ZETON_FADE_FRAMES)
++         a = (float)zeton_st.toast_frames / ZETON_FADE_FRAMES;
++   }
++   else
++      return;
++   if (!font->font)
++      return;
++
++   pad = 24.0f * s;
++   ph  = 48.0f * s;
++   tw  = font_driver_get_message_width(font->font, txt, strlen(txt), 1.0f);
++   pw  = tw + 2.0f * pad + 20.0f * s;
++   px  = (vw - pw) / 2.0f;
++   py  = 28.0f * s;
++
++   zeton_color(col, panel_rgb, 0.96f * a);
++   zeton_round(p_disp, userdata, dims, mat, px, py, pw, ph, ph / 2.0f, col);
++   zeton_color(col, ZETON_BRAND, a);
++   zeton_round(p_disp, userdata, dims, mat, px + pad - 2.0f * s, py + ph / 2.0f - 6.0f * s,
++         12.0f * s, 12.0f * s, 6.0f * s, col);
++   if (progress >= 0.0f)
++   {
++      float bw = pw - 2.0f * pad;
++      zeton_color(col, ink, 0.15f);
++      zeton_round(p_disp, userdata, dims, mat, px + pad, py + ph - 9.0f * s,
++            bw, 4.0f * s, 2.0f * s, col);
++      zeton_color(col, ZETON_BRAND, 1.0f);
++      zeton_round(p_disp, userdata, dims, mat, px + pad, py + ph - 9.0f * s,
++            bw * progress, 4.0f * s, 2.0f * s, col);
++   }
++   gfx_widgets_draw_text(font, txt, px + pad + 20.0f * s,
++         py + ph / 2.0f - (progress >= 0.0f ? 2.0f * s : 0.0f) + font->line_centre_offset,
++         dims, (ink << 8) | (unsigned)(a * 255.0f), TEXT_ALIGN_LEFT, true);
++}
++
++static void zeton_widget_frame(void *data, void *user_data)
++{
++   video_frame_info_t *video_info  = (video_frame_info_t*)data;
++   dispgfx_widget_t *p_dispwidget  = (dispgfx_widget_t*)user_data;
++   gfx_display_t *p_disp           = (gfx_display_t*)video_info->disp_userdata;
++   gfx_display_ctx_driver_t *ctx   = p_disp->dispctx;
++   gfx_widget_font_data_t *bold    = &p_dispwidget->gfx_widget_fonts.bold;
++   gfx_widget_font_data_t *regular = &p_dispwidget->gfx_widget_fonts.regular;
++   gfx_widget_font_data_t *font_small   = &p_dispwidget->gfx_widget_fonts.msg_queue;
++   void *userdata                  = video_info->userdata;
++   unsigned dims                   = video_info->dims;
++   float vw                        = VIDEO_SCALE_W(dims);
++   float vh                        = VIDEO_SCALE_H(dims);
++#ifdef __SWITCH2__
++   /* the bigger panel does not need the menu as large */
++   float s                         = vh / 720.0f * 0.85f;
++#else
++   float s                         = vh / 720.0f;
++#endif
++   uint32_t panel_rgb              = zeton_st.dark ? 0x2D2D33 : 0xFFFFFF;
++   uint32_t ink                    = zeton_st.dark ? 0xFFFFFF : 0x2D2D2D;
++   uint32_t ink2                   = zeton_st.dark ? 0xA8A8B0 : 0x6E6E78;
++   uint32_t glyph                  = zeton_st.dark ? 0xFFFFFF : 0x2D2D2D;
++   uint32_t glyph_ink              = zeton_st.dark ? 0x2D2D2D : 0xFFFFFF;
++   float row_h, pad, pw, ph, px, py, y, hint_y;
++   float col[16];
++   char slot[48];
++   char title[sizeof(zeton_st.title) + 4];
++   math_matrix_4x4 mat;
++   unsigned i;
++   int state_slot                  = config_get_ptr()->ints.state_slot;
++
++   if (!ctx)
++      return;
++   if (!zeton_st.open)
++   {
++      gfx_display_rotate_z(p_disp, &mat, 1.0f, 0.0f, userdata);
++      gfx_display_blend_begin(ctx, userdata);
++      zeton_draw_toast(p_disp, userdata, dims, &mat, regular, vw, s, panel_rgb, ink);
++      gfx_display_blend_end(ctx, userdata);
++      return;
++   }
++
++   /* the widget fonts follow RetroArch's own scaling, the menu follows the screen */
++#ifdef __SWITCH2__
++   zeton_st.fs = regular->line_height > 0.0f ? 36.0f * s / regular->line_height : 1.0f;
++#else
++   zeton_st.fs = regular->line_height > 0.0f ? 33.0f * s / regular->line_height : 1.0f;
++#endif
++   if (zeton_st.fs > 1.0f)
++      zeton_st.fs = 1.0f;
++   row_h = 60.0f * s;
++   pad   = 28.0f * s;
++   pw    = 680.0f * s;
++   ph    = pad + 64.0f * s + ZETON_ITEM_LAST * row_h + 24.0f * s + 32.0f * s + pad;
++   px    = (vw - pw) / 2.0f;
++   py    = (vh - ph) / 2.0f;
++
++   gfx_display_rotate_z(p_disp, &mat, 1.0f, 0.0f, userdata);
++   gfx_display_blend_begin(ctx, userdata);
++
++   if (zeton_st.blur_ready)
++   {
++      /* uploaded here, on the video side, then drawn over the whole screen like a cover */
++      struct texture_image img;
++      unsigned j;
++      bool rgba = gfx_surface_wants_rgba();
++      static uint32_t up[ZETON_BLUR * ZETON_BLUR];
++      for (j = 0; j < zeton_st.blur_w * zeton_st.blur_h; j++)
++      {
++         uint32_t c = zeton_st.blur_px[j];
++         up[j] = 0xFF000000 | (rgba
++               ? ((c & 0xFF) << 16 | (c & 0xFF00) | ((c >> 16) & 0xFF)) : c);
++      }
++      if (zeton_st.blur_tex)
++         video_driver_texture_unload(&zeton_st.blur_tex);
++      memset(&img, 0, sizeof(img));
++      img.pixels        = up;
++      img.width         = zeton_st.blur_w;
++      img.height        = zeton_st.blur_h;
++      img.supports_rgba = rgba;
++      video_driver_texture_load(&img, TEXTURE_FILTER_LINEAR, &zeton_st.blur_tex);
++      zeton_st.blur_ready = false;
++   }
++   if (zeton_st.blur_tex && zeton_st.blur_w)
++   {
++      /* over the game's picture only, the borders stay as they are */
++      video_viewport_t vp;
++      unsigned bw = (unsigned)vw, bh = (unsigned)vh;
++      int bx = 0, by = 0;
++      if (video_driver_get_viewport_info(&vp) && VIDEO_SCALE_W(vp.dims) && VIDEO_SCALE_H(vp.dims))
++      {
++         bw = VIDEO_SCALE_W(vp.dims);
++         bh = VIDEO_SCALE_H(vp.dims);
++         bx = VIDEO_POS_X(vp.pos);
++         by = (int)vh - VIDEO_POS_Y(vp.pos) - (int)bh;
++      }
++      zeton_color(col, 0xFFFFFF, 1.0f);
++      gfx_display_draw_quad(p_disp, userdata, dims, bx, by,
++            VIDEO_SCALE_PACK(bw, bh), dims, col, &zeton_st.blur_tex);
++   }
++   /* without a blurred copy (hardware-rendered cores) the game needs more dimming */
++   zeton_color(col, 0x000000, zeton_st.blur_tex ? 0.1f : 0.5f);
++   gfx_display_draw_quad(p_disp, userdata, dims, 0, 0, dims, dims, col, NULL);
++
++   zeton_color(col, panel_rgb, 1.0f);
++   zeton_round(p_disp, userdata, dims, &mat, px, py, pw, ph, 28.0f * s, col);
++
++   zeton_color(col, ZETON_BRAND, 1.0f);
++   zeton_round(p_disp, userdata, dims, &mat,
++         px + pad, py + pad, 40.0f * s, 40.0f * s, 20.0f * s, col);
++   /* groove ring, same proportions as the logo */
++   {
++      float c  = 20.0f * s;
++      float r1 = c * 22.0f / 26.0f, r2 = c * 20.0f / 26.0f;
++      zeton_color(col, 0x6048C7, 1.0f);
++      zeton_round(p_disp, userdata, dims, &mat, px + pad + c - r1, py + pad + c - r1,
++            2.0f * r1, 2.0f * r1, r1, col);
++      zeton_color(col, ZETON_BRAND, 1.0f);
++      zeton_round(p_disp, userdata, dims, &mat, px + pad + c - r2, py + pad + c - r2,
++            2.0f * r2, 2.0f * r2, r2, col);
++   }
++   /* drawn nine times over for a heavy weight */
++   {
++      int dx, dy;
++      for (dy = -1; dy <= 1; dy++)
++         for (dx = -1; dx <= 1; dx++)
++            zeton_draw_text(bold, "\xD0\x96", px + pad + 19.0f * s + dx * 0.9f * s,
++                  py + pad + 20.0f * s + dy * 0.6f * s, 0.95f * ZETON_FS, dims,
++                  0xFFFFFFFF, TEXT_ALIGN_CENTER);
++   }
++   zeton_fit(bold->font, ZETON_FS, zeton_st.title, pw - 2.0f * pad - 56.0f * s,
++         title, sizeof(title));
++   zeton_draw_text(bold, title, px + pad + 56.0f * s,
++         py + pad + 20.0f * s, ZETON_FS, dims, (ink << 8) | 0xFF, TEXT_ALIGN_LEFT);
++
++   y = py + pad + 64.0f * s;
++   for (i = 0; i < ZETON_ITEM_LAST; i++, y += row_h)
++   {
++      bool sel = i == zeton_st.sel;
++      uint32_t fg = sel ? 0xFFFFFF : ink;
++      if (sel)
++      {
++         zeton_color(col, ZETON_BRAND, 1.0f);
++         zeton_round(p_disp, userdata, dims, &mat,
++               px + pad * 0.5f, y + 4.0f * s, pw - pad, row_h - 8.0f * s,
++               (row_h - 8.0f * s) / 2.0f, col);
++      }
++      zeton_draw_text(regular, zeton_text[zeton_st.lang][i], px + pad + 8.0f * s,
++            y + row_h / 2.0f, ZETON_FS, dims, (fg << 8) | 0xFF, TEXT_ALIGN_LEFT);
++      if (i == ZETON_SAVE || i == ZETON_LOAD)
++      {
++         char num[24];
++         snprintf(num, sizeof(num), zeton_text[zeton_st.lang][ZETON_T_SLOT], state_slot);
++         if (sel)
++            snprintf(slot, sizeof(slot), "<  %s  >", num);
++         else
++            strlcpy(slot, num, sizeof(slot));
++         zeton_draw_text(regular, slot, px + pw - pad - 8.0f * s,
++               y + row_h / 2.0f, 0.85f * ZETON_FS, dims, ((sel ? 0xFFFFFF : ink2) << 8) | 0xFF, TEXT_ALIGN_RIGHT);
++      }
++   }
++
++   hint_y = py + ph - pad - 16.0f * s;
++   {
++      const char *sel_txt = zeton_text[zeton_st.lang][ZETON_T_SELECT];
++#ifdef __SWITCH2__
++      float gr    = 12.0f * s;
++#else
++      float gr    = 13.0f * s;
++#endif
++      /* letters sized to the circles they sit in */
++      float small_fs = font_small->line_height > 0.0f ? 1.5f * gr / font_small->line_height : 1.0f;
++      float sel_w = regular->font
++         ? font_driver_get_message_width(regular->font, sel_txt, strlen(sel_txt), ZETON_FS)
++         : 0.0f;
++      float bx    = px + pad + 8.0f * s;
++      float ax    = px + pw - pad - 8.0f * s - sel_w - 8.0f * s - 2.0f * gr;
++      if (small_fs > 1.0f)
++         small_fs = 1.0f;
++      zeton_color(col, glyph, 1.0f);
++      zeton_round(p_disp, userdata, dims, &mat, bx, hint_y - gr, 2.0f * gr, 2.0f * gr, gr, col);
++      zeton_round(p_disp, userdata, dims, &mat, ax, hint_y - gr, 2.0f * gr, 2.0f * gr, gr, col);
++      zeton_draw_text(font_small, "B", bx + gr, hint_y, small_fs,
++            dims, (glyph_ink << 8) | 0xFF, TEXT_ALIGN_CENTER);
++      zeton_draw_text(font_small, "A", ax + gr, hint_y, small_fs,
++            dims, (glyph_ink << 8) | 0xFF, TEXT_ALIGN_CENTER);
++      zeton_draw_text(regular, zeton_text[zeton_st.lang][ZETON_T_BACK],
++            bx + 2.0f * gr + 8.0f * s, hint_y, ZETON_FS,
++            dims, (ink << 8) | 0xFF, TEXT_ALIGN_LEFT);
++      zeton_draw_text(regular, sel_txt, px + pw - pad - 8.0f * s,
++            hint_y, ZETON_FS, dims, (ink << 8) | 0xFF, TEXT_ALIGN_RIGHT);
++   }
++
++   gfx_display_blend_end(ctx, userdata);
++}
++
++static bool zeton_widget_visible(void)
++{
++   return zeton_st.open || zeton_st.toast_frames || zeton_st.hold;
++}
++
++const gfx_widget_t gfx_widget_zeton = {
++   NULL, /* init */
++   NULL, /* free */
++   zeton_widget_context_reset,
++   zeton_widget_context_destroy,
++   NULL, /* layout */
++   NULL, /* iterate */
++   zeton_widget_frame,
++   zeton_widget_visible
++};
+diff --git a/zeton/zeton.h b/zeton/zeton.h
+new file mode 100644
+index 0000000..8d0b2da
+--- /dev/null
++++ b/zeton/zeton.h
+@@ -0,0 +1,26 @@
++/* Zeton mode: active when the launcher left ZETON_RETURN_FILE behind
++ * (line 1: launcher path, then key=value lines). Otherwise stock RetroArch. */
++#ifndef ZETON_H__
++#define ZETON_H__
++
++#include <boolean.h>
++
++#define ZETON_RETURN_FILE "sdmc:/config/zeton/return"
++#define ZETON_CONFIG      "sdmc:/config/zeton/retroarch.cfg"
++#define ZETON_FONT        "sdmc:/config/zeton/font.ttf"
++#define ZETON_LOG_DIR     "sdmc:/config/zeton/logs"
++#define ZETON_ERROR_FILE  "sdmc:/config/zeton/error"  /* the game did not start */
++
++struct settings;
++
++void zeton_env_init(char *path_config, size_t size);
++void zeton_config_apply(struct settings *settings);
++/* true when the in-game menu took the frame */
++bool zeton_iterate(void);
++void zeton_deinit(void);
++/* true when RetroArch's own notifications are to stay hidden */
++bool zeton_quiet(void);
++/* a core option Zeton sets for this console, or NULL */
++const char *zeton_core_option(const char *key);
++
++#endif

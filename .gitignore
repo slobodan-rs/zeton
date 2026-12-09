@@ -1,0 +1,26 @@
+# local podman storage
+.podman/
+
+# build output
+build/
+out/
+*.nro
+*.nacp
+*.elf
+*.map
+
+# PC preview (binary, bundled libs, fake SD card)
+pc/
+
+# RetroArch + core sources and build output (big, re-fetched by cores/build-cores.sh)
+cores/src/
+cores/out/
+cores/logs/
+.vscode
+
+# release zips
+release/
+
+# python cache
+__pycache__/
+*.pyc

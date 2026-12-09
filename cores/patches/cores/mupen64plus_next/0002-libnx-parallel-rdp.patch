@@ -1,0 +1,62 @@
+diff --git a/mupen64plus-video-paraLLEl/parallel-rdp/util/timer.cpp b/mupen64plus-video-paraLLEl/parallel-rdp/util/timer.cpp
+index d6b0c9f..dbfb370 100644
+--- a/mupen64plus-video-paraLLEl/parallel-rdp/util/timer.cpp
++++ b/mupen64plus-video-paraLLEl/parallel-rdp/util/timer.cpp
+@@ -107,7 +107,7 @@ int64_t get_current_time_nsecs()
+ 	return int64_t(double(li.QuadPart) * static_qpc_freq.inv_freq);
+ #else
+ 	struct timespec ts = {};
+-#ifdef ANDROID
++#if defined(ANDROID) || defined(HAVE_LIBNX)
+ 	constexpr auto timebase = CLOCK_MONOTONIC;
+ #else
+ 	constexpr auto timebase = CLOCK_MONOTONIC_RAW;
+diff --git a/mupen64plus-video-paraLLEl/parallel-rdp/volk/volk.c b/mupen64plus-video-paraLLEl/parallel-rdp/volk/volk.c
+index db3baab..e7e9e63 100644
+--- a/mupen64plus-video-paraLLEl/parallel-rdp/volk/volk.c
++++ b/mupen64plus-video-paraLLEl/parallel-rdp/volk/volk.c
+@@ -11,7 +11,7 @@
+ 	#else
+ 		typedef int (__stdcall* FARPROC)(void);
+ 	#endif
+-#else
++#elif !defined(HAVE_LIBNX)
+ #	include <dlfcn.h>
+ #endif
+ 
+@@ -51,6 +51,9 @@ VkResult volkInitialize(void)
+ 
+ 	// note: function pointer is cast through void function pointer to silence cast-function-type warning on gcc8
+ 	vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)(void(*)(void))GetProcAddress(module, "vkGetInstanceProcAddr");
++#elif defined(HAVE_LIBNX)
++	/* no dlopen: the frontend hands over vkGetInstanceProcAddr */
++	return VK_ERROR_INITIALIZATION_FAILED;
+ #elif defined(__APPLE__)
+ 	void* module = dlopen("libvulkan.dylib", RTLD_NOW | RTLD_LOCAL);
+ 	if (!module)
+diff --git a/mupen64plus-video-paraLLEl/parallel-rdp/vulkan/context.cpp b/mupen64plus-video-paraLLEl/parallel-rdp/vulkan/context.cpp
+index e16a421..29038fd 100644
+--- a/mupen64plus-video-paraLLEl/parallel-rdp/vulkan/context.cpp
++++ b/mupen64plus-video-paraLLEl/parallel-rdp/vulkan/context.cpp
+@@ -27,7 +27,9 @@
+ #include <algorithm>
+ #include <string.h>
+ 
+-#ifndef _WIN32
++#if defined(HAVE_LIBNX)
++// no dlopen: the frontend always hands over vkGetInstanceProcAddr
++#elif !defined(_WIN32)
+ #include <dlfcn.h>
+ #elif defined(_WIN32)
+ #define WIN32_LEAN_AND_MEAN
+@@ -90,7 +92,9 @@ bool Context::init_loader(PFN_vkGetInstanceProcAddr addr)
+ 
+ 	if (!addr)
+ 	{
+-#ifndef _WIN32
++#if defined(HAVE_LIBNX)
++		return false;
++#elif !defined(_WIN32)
+ 		static void *module;
+ 		if (!module)
+ 		{

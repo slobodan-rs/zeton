@@ -1365,12 +1365,7 @@ static void drawBottomBar() {
 
 // Favorites: a board of small grid units. Every game has a size; its width
 // follows the system's picture shape. + or Y opens a menu to resize or move; or drag.
-#ifdef ZETON_SWITCH2
-// the bigger screen shows tiles bigger already: a denser board
-static const int BU = 46, BGAP = 24, BROWS = 9, BOARD_Y = 180;
-#else
-static const int BU = 50, BGAP = 27, BROWS = 9, BOARD_Y = 180;
-#endif
+static const int BU = 53, BGAP = 24, BROWS = 9, BOARD_Y = 176;
 static const int BVIEW_COLS = (W - 128 + BGAP) / BU, BVIEW_W = BVIEW_COLS * BU - BGAP, BOARD_X = (W - BVIEW_W) / 2;
 static const int BOARD_H = BROWS * BU - BGAP;
 static const int TILE_ROWS[3] = {3, 6, 9};
@@ -1626,11 +1621,7 @@ static void menuSize(const Tab& t, int d) {
 }
 
 static void menuPick(const Tab& t) {
-    if (menuRow == 0) {
-        editSpot.size = (editSpot.size + 1) % 3;
-        editClamp(t);
-        boardShow(editRect(t));
-    } else if (menuRow == 1) {
+    if (menuRow == 1) {
         editMoving = true;
         moveFrom = editSpot;
     } else {

@@ -194,10 +194,10 @@ index 5d31b87..d7de8f7 100644
      * nothing it does on that device works from then on: every frame
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..511706d
+index 0000000..5a24712
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,927 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -441,6 +441,10 @@ index 0000000..511706d
 +   settings->bools.savestate_auto_load             = zeton_st.resume;
 +   settings->floats.fastforward_ratio              = 2.0f;
 +   settings->bools.video_scale_integer             = zeton_st.integer;
++#ifdef __SWITCH2__
++   /* the menu text is drawn at most at the font's own size */
++   settings->floats.menu_widget_scale_factor       = 1.5f;
++#endif
 +   /* while Zeton is in testing: a log next to the config, one file, kept until the next start */
 +   verbosity_enable();
 +   settings->bools.log_to_file           = true;
@@ -954,7 +958,7 @@ index 0000000..511706d
 +
 +   /* the widget fonts follow RetroArch's own scaling, the menu follows the screen */
 +#ifdef __SWITCH2__
-+   zeton_st.fs = regular->line_height > 0.0f ? 36.0f * s / regular->line_height : 1.0f;
++   zeton_st.fs = regular->line_height > 0.0f ? 40.0f * s / regular->line_height : 1.0f;
 +#else
 +   zeton_st.fs = regular->line_height > 0.0f ? 33.0f * s / regular->line_height : 1.0f;
 +#endif
@@ -1076,7 +1080,7 @@ index 0000000..511706d
 +   {
 +      const char *sel_txt = zeton_text[zeton_st.lang][ZETON_T_SELECT];
 +#ifdef __SWITCH2__
-+      float gr    = 12.0f * s;
++      float gr    = 14.0f * s;
 +#else
 +      float gr    = 13.0f * s;
 +#endif

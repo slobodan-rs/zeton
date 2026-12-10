@@ -1,5 +1,6 @@
 #include "scraper.hpp"
 #include "config.hpp"
+#include "version.hpp"
 #include <SDL.h>
 #include <curl/curl.h>
 #include <cstdio>
@@ -80,7 +81,7 @@ static long httpGet(CURL* c, const std::string& url, std::string& out) {
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeCb);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "zeton/0.2");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "zeton/" ZETON_VERSION);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);

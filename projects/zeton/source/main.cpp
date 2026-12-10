@@ -21,10 +21,10 @@
 #include <sys/stat.h>
 #include "config.hpp"
 #include "scraper.hpp"
+#include "version.hpp"
 #include <curl/curl.h>
 
 static const int W = 1280, H = 720;
-static const char* FRONTEND_VERSION = "0.2.0";
 
 namespace col {
 uint32_t bg, ink, ink2, ink3, card, glyph, glyphInk, sel, toastBg, toastInk;
@@ -2299,7 +2299,7 @@ static std::vector<SRow> settingsRows() {
     }
     case SEC_ABOUT: {
         SRow r{"Жeton", tr("A launcher for RetroArch cores"), ROW_INFO};
-        r.value = std::string(tr("Version ")) + FRONTEND_VERSION;
+        r.value = std::string(tr("Version ")) + ZETON_VERSION;
         rows.push_back(r);
         r = SRow{tr("ROMs"), tr("One folder per platform"), ROW_INFO}; r.value = cfg.romsRoot + "/" + tr("<platform>"); rows.push_back(r);
         r = SRow{tr("Cores"), tr("Жeton cores first, then RetroArch's own"), ROW_INFO};

@@ -15,7 +15,7 @@ endif
 
 APP_TITLE   := Жeton
 APP_AUTHOR  := zeton
-APP_VERSION := 0.1.0
+APP_VERSION := $(shell sed -n 's/.*ZETON_VERSION "\(.*\)"/\1/p' $(dir $(realpath $(firstword $(MAKEFILE_LIST))))source/version.hpp)
 
 TARGET      := zeton
 BUILD       := build

@@ -5,7 +5,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/projects/zeton"
 CORES="$HERE/cores"
-VER="$(sed -n 's/^APP_VERSION *:= *//p' "$APP/Makefile")"
+VER="$(sed -n 's/.*ZETON_VERSION "\(.*\)"/\1/p' "$APP/source/version.hpp")"
 OUT="$HERE/release"
 rm -rf "$OUT/tmp"
 mkdir -p "$OUT/tmp"

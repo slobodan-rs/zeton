@@ -243,10 +243,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..0b6bfa0
+index 0000000..1498109
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1203 @@
+@@ -0,0 +1,1207 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -605,6 +605,10 @@ index 0000000..0b6bfa0
 +   settings->bools.savestate_auto_load             = zeton_st.resume;
 +   settings->floats.fastforward_ratio              = 2.0f;
 +   settings->bools.video_scale_integer             = zeton_st.integer;
++   /* old per-core files (often from another device) would override ours */
++   settings->bools.auto_overrides_enable           = false;
++   settings->bools.auto_remaps_enable              = false;
++   settings->bools.auto_shaders_enable             = false;
 +   zeton_st.sharp                                  = zeton_st.upscale && !is_3d;
 +   if (zeton_st.sharp)
 +   {

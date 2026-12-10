@@ -1,0 +1,26 @@
+diff --git a/custom/mupen64plus-core/plugin/emulate_game_controller_via_libretro.c b/custom/mupen64plus-core/plugin/emulate_game_controller_via_libretro.c
+index 8a132d4..a7957e2 100644
+--- a/custom/mupen64plus-core/plugin/emulate_game_controller_via_libretro.c
++++ b/custom/mupen64plus-core/plugin/emulate_game_controller_via_libretro.c
+@@ -329,6 +329,21 @@ void inputGetKeys_default( int Control, BUTTONS *Keys )
+       }
+    }
+ 
++#ifdef HAVE_LIBNX
++   /* Switch: N64 A on A and B on B, as Nintendo's own N64 app has it;
++    * C-Down, which A had, moves to Y */
++   {
++      int16_t a = ret & (1 << RETRO_DEVICE_ID_JOYPAD_A);
++      int16_t b = ret & (1 << RETRO_DEVICE_ID_JOYPAD_B);
++      int16_t y = ret & (1 << RETRO_DEVICE_ID_JOYPAD_Y);
++      ret &= ~((1 << RETRO_DEVICE_ID_JOYPAD_A) | (1 << RETRO_DEVICE_ID_JOYPAD_B)
++            | (1 << RETRO_DEVICE_ID_JOYPAD_Y));
++      if (a) ret |= 1 << RETRO_DEVICE_ID_JOYPAD_B;
++      if (b) ret |= 1 << RETRO_DEVICE_ID_JOYPAD_Y;
++      if (y) ret |= 1 << RETRO_DEVICE_ID_JOYPAD_A;
++   }
++#endif
++
+    Keys->R_DPAD       = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT)));
+    Keys->L_DPAD       = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)));
+    Keys->D_DPAD       = !!((ret & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN)));

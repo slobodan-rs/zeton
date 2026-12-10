@@ -480,6 +480,13 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Full height", {"Пуна висина", "Во всю высоту", "Altezza piena", "Pleine hauteur", "Altura completa"}},
     {"Every pixel the same size, the picture may be a little smaller", {"Сви пиксели исте величине, слика може бити мало мања", "Все пиксели одного размера, картинка может быть чуть меньше", "Pixel tutti uguali, l'immagine può essere un po' più piccola", "Pixels tous égaux, l'image peut être un peu plus petite", "Píxeles iguales, la imagen puede ser algo más pequeña"}},
     {"As large as the screen allows, pixels may differ slightly", {"Највећа што екран дозвољава, пиксели могу мало да се разликују", "Максимальный размер, пиксели могут немного различаться", "La più grande possibile, i pixel possono variare un po'", "Aussi grande que possible, les pixels peuvent varier", "Lo más grande posible, los píxeles pueden variar"}},
+    {"Upscaling", {"Увећање", "Масштабирование", "Upscaling", "Mise à l'échelle", "Escalado"}},
+    {"Recommended", {"Препоручено", "Рекомендуется", "Consigliato", "Recommandé", "Recomendado"}},
+    {"Default", {"Подразумевано", "По умолчанию", "Predefinito", "Par défaut", "Predeterminado"}},
+    {"As the emulator draws it", {"Како га емулатор исцрта", "Как рисует эмулятор", "Come lo disegna l'emulatore", "Tel que l'émulateur l'affiche", "Tal como lo dibuja el emulador"}},
+    {"Sharp pixels across the whole screen, no blur", {"Оштри пиксели преко целог екрана, без замућења", "Чёткие пиксели на весь экран, без размытия", "Pixel nitidi su tutto lo schermo, senza sfocatura", "Pixels nets sur tout l'écran, sans flou", "Píxeles nítidos en toda la pantalla, sin desenfoque"}},
+    {"sharp, no blur", {"оштро, без замућења", "чётко, без размытия", "nitido, senza sfocatura", "net, sans flou", "nítido, sin desenfoque"}},
+    {"the most this emulator can do", {"највише што овај емулатор може", "максимум для этого эмулятора", "il massimo per questo emulatore", "le maximum de cet émulateur", "lo máximo de este emulador"}},
     {"Continue where you left off", {"Настави где си стао", "Продолжать с того же места", "Riprendi da dove avevi lasciato", "Reprendre là où vous en étiez", "Continuar donde lo dejaste"}},
     {"Saves the game when you exit and picks up from there next time", {"Игра се чува при изласку и следећи пут наставља одатле", "Игра сохраняется при выходе и продолжится с того же места", "Salva la partita quando esci e la riprende da lì la volta dopo", "Sauvegarde la partie en quittant et la reprend au même endroit", "Guarda la partida al salir y la retoma desde ahí la próxima vez"}},
     {"Press + and − together during a game", {"Притисни + и − заједно током игре", "Нажмите + и − вместе во время игры", "Premi + e − insieme durante il gioco", "Appuyez sur + et − ensemble en jeu", "Pulsa + y − a la vez durante la partida"}},
@@ -690,12 +697,18 @@ static long mtimeOf(const std::string& p) {
     return stat(p.c_str(), &st) == 0 ? (long)st.st_mtime : -1;
 }
 
+// the SD card may report no times: then a cached file is trusted
+static bool cacheFresh(const std::string& cached, const std::string& src) {
+    long c = mtimeOf(cached), s = mtimeOf(src);
+    return c >= 0 && (c <= 0 || s <= 0 || c >= s);
+}
+
 // scaling a full-size cover takes too long for one frame, so the result is kept on the SD card
 static void loadArtInto(Art& a, const Game& g, const std::string& file) {
     std::string base = g.file.substr(0, g.file.find_last_of('.'));
     std::string dir = std::string(ART_CACHE) + "/" + std::to_string(scraper::getKind()) + "/" + g.sysId;
     std::string cardPath = dir + "/" + base + ".card.png", backPath = dir + "/" + base + ".back.png";
-    if (mtimeOf(cardPath) >= mtimeOf(file) && mtimeOf(backPath) >= mtimeOf(file)) {
+    if (cacheFresh(cardPath, file) && cacheFresh(backPath, file)) {
         SDL_Surface* card = IMG_Load(cardPath.c_str());
         SDL_Surface* back = card ? IMG_Load(backPath.c_str()) : nullptr;
         if (card && back) {
@@ -758,7 +771,7 @@ static void forgetArt() {
 }
 
 static void artHousekeeping() {
-    artLoadsLeft = 1;
+    artLoadsLeft = frameNo < 2 ? 12 : 1;
     if (artVersion != scraper::version) {
         artVersion = scraper::version;
         for (auto& kv : arts)
@@ -776,6 +789,36 @@ static void artHousekeeping() {
 
 static std::string selfPath = "sdmc:/switch/zeton.nro";
 
+// what "Upscaling" gives on this screen; matches zeton.c in the cores
+static std::string upscaleInfo(const System& s) {
+#if defined(ZETON_SWITCH2) || defined(ZETON_PC)
+    int panel = 1080;
+    bool tv = false;
+#else
+    bool tv = appletGetOperationMode() == AppletOperationMode_Console;
+    int panel = tv ? 1080 : 720;
+#endif
+    if (s.id == "n64") {
+        if (!s.upscale) return "320×240 → 640×480";
+#ifdef ZETON_SWITCH2
+        return "320×240 → 1440×1080, 4× MSAA";
+#else
+        return tv ? "320×240 → 1440×1080" : "320×240 → 960×720";
+#endif
+    }
+    if (s.id == "psx") return s.upscale ? std::string("320×240 → 640×480, ") + tr("the most this emulator can do") : "320×240";
+    static const std::map<std::string, std::pair<int, int>> native = {
+        {"nes", {256, 240}}, {"snes", {256, 224}}, {"gb", {160, 144}}, {"gbc", {160, 144}}, {"gba", {240, 160}},
+        {"md", {320, 224}},  {"sms", {256, 192}},  {"gg", {160, 144}}, {"pce", {256, 240}}};
+    auto it = native.find(s.id);
+    if (it == native.end()) return tr(s.upscale ? "Sharp pixels across the whole screen, no blur" : "As the emulator draws it");
+    float k = (float)panel / it->second.second;
+    if (s.pixelPerfect) k = floorf(k);
+    char buf[64];
+    snprintf(buf, sizeof buf, "%d×%d → ×%.*f", it->second.first, it->second.second, k == floorf(k) ? 0 : 1, k);
+    return s.upscale ? std::string(buf) + ", " + tr("sharp, no blur") : std::string(buf);
+}
+
 static bool launch(const Game& g) {
     System* s = cfg.systemById(g.sysId);
     if (!s || s->cores.empty()) { showToast(tr("No core configured for this system")); return false; }
@@ -785,7 +828,7 @@ static bool launch(const Game& g) {
 
     // our cores read this on exit and relaunch us
     if (cfg.isZetonCore(*s)) {
-        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, cfg.language.c_str()); fclose(f); }
+        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, cfg.language.c_str()); fclose(f); }
     }
     std::string args = "\"" + core + "\" \"" + g.path + "\"";
     if (R_FAILED(envSetNextLoad(core.c_str(), args.c_str()))) { showToast("envSetNextLoad failed"); return false; }
@@ -1394,8 +1437,9 @@ static SDL_Texture* tileArt(const Game& g, int w, int h) {
     std::string tilePath = dir + "/" + base + ".tile" + std::to_string(w) + "x" + std::to_string(h) + ".png";
     static uint32_t cachedFrame = 0;
     static int cachedLeft = 0;
-    if (cachedFrame != frameNo) { cachedFrame = frameNo; cachedLeft = 6; }
-    if (!file.empty() && cachedLeft > 0 && mtimeOf(tilePath) >= mtimeOf(file)) {
+    // the first frame takes them all, so the screen comes back whole
+    if (cachedFrame != frameNo) { cachedFrame = frameNo; cachedLeft = frameNo < 2 ? 64 : 6; }
+    if (!file.empty() && cachedLeft > 0 && cacheFresh(tilePath, file)) {
         cachedLeft--;
         if (SDL_Surface* sf = IMG_Load(tilePath.c_str())) {
             if (a.tex) SDL_DestroyTexture(a.tex);
@@ -2118,6 +2162,10 @@ static std::vector<SRow> settingsRows() {
         r = SRow{tr("Picture size"), tr(s.pixelPerfect ? "Every pixel the same size, the picture may be a little smaller" : "As large as the screen allows, pixels may differ slightly"), ROW_CHOICE};
         r.value = tr(s.pixelPerfect ? "Pixel perfect" : "Full height");
         r.act = [&s](int) { s.pixelPerfect = !s.pixelPerfect; cfg.save(); };
+        rows.push_back(r);
+        r = SRow{tr("Upscaling"), upscaleInfo(s), ROW_CHOICE};
+        r.value = tr(s.upscale ? "Recommended" : "Default");
+        r.act = [&s](int) { s.upscale = !s.upscale; cfg.save(); };
         rows.push_back(r);
         r = SRow{tr("ROM folder"), s.romDir == cfg.romsRoot + "/" + s.id ? tr("Default: inside the ROMs folder") : tr("Custom folder"),
                  ROW_NAV};

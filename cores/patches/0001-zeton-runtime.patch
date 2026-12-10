@@ -166,8 +166,45 @@ index 77b90f3..2f694d4 100644
  
  /* Main thread, once a frame: the camera's picture-in-picture over
   * running content, fed while the settings ask for it and a widget pass
+diff --git a/gfx/video_shader_parse.c b/gfx/video_shader_parse.c
+index 0c0fc6a..bf5038c 100644
+--- a/gfx/video_shader_parse.c
++++ b/gfx/video_shader_parse.c
+@@ -56,6 +56,9 @@
+ #endif
+ 
+ #include "video_shader_parse.h"
++#ifdef HAVE_ZETON
++#include "../zeton/zeton.h"
++#endif
+ 
+ #ifdef HAVE_PYROWAVE
+ #include "../record/record_pyrowave_receiver.h"
+@@ -4375,6 +4378,22 @@ const char *video_shader_get_current_shader_preset(void)
+                sizeof(runloop_st->runtime_shader_preset_path));
+       else
+       {
++#ifdef HAVE_ZETON
++         static const enum rarch_shader_type zeton_types[] = {
++            RARCH_SHADER_SLANG, RARCH_SHADER_GLSL };
++         unsigned i;
++         for (i = 0; i < ARRAY_SIZE(zeton_types); i++)
++         {
++            const char *zp = zeton_shader_preset(zeton_types[i]);
++            if (zp && BIT32_GET(flags.flags,
++                     video_shader_type_to_flag(zeton_types[i])))
++            {
++               strlcpy(runloop_st->runtime_shader_preset_path, zp,
++                     sizeof(runloop_st->runtime_shader_preset_path));
++               return runloop_st->runtime_shader_preset_path;
++            }
++         }
++#endif
+          if (auto_shaders_enable && core_name && *core_name)
+          {
+             if (video_shader_load_auto_shader_preset(
 diff --git a/runloop.c b/runloop.c
-index 5d31b87..d7de8f7 100644
+index 5d31b87..8feaf11 100644
 --- a/runloop.c
 +++ b/runloop.c
 @@ -139,6 +139,9 @@ bool android_get_vfs_authorized_locations(
@@ -192,12 +229,24 @@ index 5d31b87..d7de8f7 100644
     /* A video driver that lost its GPU device - a TDR on Windows, a GPU
      * reset elsewhere - sets this from whichever thread saw it, and
      * nothing it does on that device works from then on: every frame
+@@ -10771,6 +10779,11 @@ int runloop_iterate(void)
+          frame_advanced = core_run();
+    }
+ 
++#ifdef HAVE_ZETON
++   zeton_frame_done(RUNLOOP_NOW(runloop_st, CPU_FEATURES_MARK())
++         - runloop_st->core_run_time);
++#endif
++
+ #ifdef HAVE_REWIND
+    /* A push the preemptive frames did not get to take */
+    state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..5a24712
+index 0000000..0b6bfa0
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,927 @@
+@@ -0,0 +1,1203 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -206,6 +255,7 @@ index 0000000..5a24712
 +
 +#include <file/file_path.h>
 +#include <string/stdstring.h>
++#include <libretro.h>
 +
 +#include "zeton.h"
 +#include "../configuration.h"
@@ -219,6 +269,7 @@ index 0000000..5a24712
 +#include "../gfx/gfx_widgets.h"
 +#include "../gfx/gfx_surface.h"
 +#include "../gfx/font_driver.h"
++#include "../os/libnx/switch_performance_profiles.h"
 +#ifdef HAVE_MENU
 +#include "../menu/menu_driver.h"
 +#endif
@@ -229,6 +280,16 @@ index 0000000..5a24712
 +#define ZETON_BLUR    256
 +#define ZETON_BLUR_R  1
 +#define ZETON_FS      zeton_st.fs
++
++/* drawn by Жeton itself so they match its own screens */
++enum zeton_art
++{
++   ZETON_ART_LOGO = 0,
++   ZETON_ART_A,
++   ZETON_ART_B,
++   ZETON_ART_LAST
++};
++static const char *zeton_art_name[ZETON_ART_LAST] = { "logo", "a", "b" };
 +
 +enum zeton_item
 +{
@@ -335,6 +396,7 @@ index 0000000..5a24712
 +   PadState pad;
 +   uintptr_t round_tex;
 +   uintptr_t blur_tex;
++   uintptr_t art_tex[ZETON_ART_LAST][2]; /* [art][dark] */
 +   uint32_t blur_px[ZETON_BLUR * ZETON_BLUR];
 +   unsigned blur_w, blur_h;
 +   bool blur_ready;
@@ -344,6 +406,8 @@ index 0000000..5a24712
 +   bool active;
 +   bool resume;
 +   bool integer;
++   bool upscale; /* the recommended picture: sharp 2D, higher 3D resolution */
++   bool sharp;   /* upscale on a 2D core: our shader */
 +   bool dark;
 +   bool pad_ready;
 +   bool open;
@@ -407,6 +471,8 @@ index 0000000..5a24712
 +            zeton_st.resume = line[STRLEN_CONST("resume=")] == '1';
 +         else if (string_starts_with_size(line, "integer=", STRLEN_CONST("integer=")))
 +            zeton_st.integer = line[STRLEN_CONST("integer=")] == '1';
++         else if (string_starts_with_size(line, "scale=", STRLEN_CONST("scale=")))
++            zeton_st.upscale = line[STRLEN_CONST("scale=")] == '1';
 +         else if (string_starts_with_size(line, "lang=", STRLEN_CONST("lang=")))
 +         {
 +            unsigned i;
@@ -430,10 +496,108 @@ index 0000000..5a24712
 +   strlcpy(path_config, ZETON_CONFIG, size);
 +}
 +
++/* N64 and PS1: upscaled by the core, not by a shader */
++static bool zeton_3d(void)
++{
++   struct retro_system_info info;
++   memset(&info, 0, sizeof(info));
++   retro_get_system_info(&info);
++   return    string_is_equal(info.library_name, "Mupen64Plus-Next")
++          || string_is_equal(info.library_name, "PCSX-ReARMed");
++}
++
++/* sharp bilinear: whole-number scale with nearest, then one bilinear step
++ * for the remainder; full height without uneven pixels or blur */
++static const char zeton_sharp_slang[] =
++   "#version 450\n"
++   "layout(push_constant) uniform Push { vec4 SourceSize; vec4 OriginalSize; vec4 OutputSize; uint FrameCount; } params;\n"
++   "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n"
++   "#pragma stage vertex\n"
++   "layout(location = 0) in vec4 Position;\n"
++   "layout(location = 1) in vec2 TexCoord;\n"
++   "layout(location = 0) out vec2 vTexel;\n"
++   "layout(location = 1) out vec2 vScale;\n"
++   "void main()\n"
++   "{\n"
++   "   gl_Position = global.MVP * Position;\n"
++   "   vTexel = TexCoord * params.SourceSize.xy;\n"
++   "   vScale = max(floor(params.OutputSize.xy / params.SourceSize.xy), vec2(1.0));\n"
++   "}\n"
++   "#pragma stage fragment\n"
++   "layout(location = 0) in vec2 vTexel;\n"
++   "layout(location = 1) in vec2 vScale;\n"
++   "layout(location = 0) out vec4 FragColor;\n"
++   "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
++   "void main()\n"
++   "{\n"
++   "   vec2 r = 0.5 - 0.5 / vScale;\n"
++   "   vec2 d = fract(vTexel) - 0.5;\n"
++   "   vec2 f = (d - clamp(d, -r, r)) * vScale + 0.5;\n"
++   "   FragColor = vec4(texture(Source, (floor(vTexel) + f) * params.SourceSize.zw).rgb, 1.0);\n"
++   "}\n";
++
++static const char zeton_sharp_glsl[] =
++   "#if __VERSION__ >= 130\n"
++   "#define VARYING_OUT out\n#define VARYING_IN in\n#define ATTRIBUTE in\n#define TEX texture\n#define FRAGCOLOR fragColor\nout vec4 fragColor;\n"
++   "#else\n"
++   "#define VARYING_OUT varying\n#define VARYING_IN varying\n#define ATTRIBUTE attribute\n#define TEX texture2D\n#define FRAGCOLOR gl_FragColor\n"
++   "#endif\n"
++   "#ifdef GL_ES\nprecision highp float;\n#endif\n"
++   "uniform vec2 OutputSize;\n"
++   "uniform vec2 TextureSize;\n"
++   "uniform vec2 InputSize;\n"
++   "#if defined(VERTEX)\n"
++   "ATTRIBUTE vec4 VertexCoord;\n"
++   "ATTRIBUTE vec4 TexCoord;\n"
++   "VARYING_OUT vec2 vTexel;\n"
++   "VARYING_OUT vec2 vScale;\n"
++   "uniform mat4 MVPMatrix;\n"
++   "void main()\n"
++   "{\n"
++   "   gl_Position = MVPMatrix * VertexCoord;\n"
++   "   vTexel = TexCoord.xy * TextureSize;\n"
++   "   vScale = max(floor(OutputSize / InputSize), vec2(1.0));\n"
++   "}\n"
++   "#elif defined(FRAGMENT)\n"
++   "VARYING_IN vec2 vTexel;\n"
++   "VARYING_IN vec2 vScale;\n"
++   "uniform sampler2D Texture;\n"
++   "void main()\n"
++   "{\n"
++   "   vec2 r = 0.5 - 0.5 / vScale;\n"
++   "   vec2 d = fract(vTexel) - 0.5;\n"
++   "   vec2 f = (d - clamp(d, -r, r)) * vScale + 0.5;\n"
++   "   FRAGCOLOR = vec4(TEX(Texture, (floor(vTexel) + f) / TextureSize).rgb, 1.0);\n"
++   "}\n"
++   "#endif\n";
++
++static void zeton_write(const char *path, const char *text)
++{
++   FILE *f = fopen(path, "w");
++   if (f)
++   {
++      fputs(text, f);
++      fclose(f);
++   }
++}
++
++static void zeton_shaders_write(void)
++{
++   path_mkdir(ZETON_SHADER_DIR);
++   zeton_write(ZETON_SHADER_DIR "/sharp.slang", zeton_sharp_slang);
++   zeton_write(ZETON_SHADER_DIR "/sharp.glsl", zeton_sharp_glsl);
++   zeton_write(ZETON_SHADER_DIR "/sharp.slangp",
++         "shaders = 1\nshader0 = sharp.slang\nfilter_linear0 = true\n");
++   zeton_write(ZETON_SHADER_DIR "/sharp.glslp",
++         "shaders = 1\nshader0 = sharp.glsl\nfilter_linear0 = true\n");
++}
++
 +void zeton_config_apply(settings_t *settings)
 +{
++   bool is_3d;
 +   if (!zeton_st.active)
 +      return;
++   is_3d = zeton_3d();
 +   settings->uints.input_menu_toggle_gamepad_combo = INPUT_COMBO_NONE;
 +   settings->uints.input_quit_gamepad_combo        = INPUT_COMBO_NONE;
 +   settings->bools.confirm_quit                    = false;
@@ -441,10 +605,20 @@ index 0000000..5a24712
 +   settings->bools.savestate_auto_load             = zeton_st.resume;
 +   settings->floats.fastforward_ratio              = 2.0f;
 +   settings->bools.video_scale_integer             = zeton_st.integer;
++   zeton_st.sharp                                  = zeton_st.upscale && !is_3d;
++   if (zeton_st.sharp)
++   {
++      zeton_shaders_write();
++      settings->bools.video_shader_enable = true;
++      settings->uints.video_shader_delay  = 0;
++   }
 +#ifdef __SWITCH2__
 +   /* the menu text is drawn at most at the font's own size */
 +   settings->floats.menu_widget_scale_factor       = 1.5f;
 +#endif
++   /* where zeton_frame_done starts: N64 and PS1 at the top, the rest stock */
++   settings->uints.libnx_overclock = is_3d ? 0 : 3;
++   libnx_apply_overclock(); /* the config load applied the old one */
 +   /* while Zeton is in testing: a log next to the config, one file, kept until the next start */
 +   verbosity_enable();
 +   settings->bools.log_to_file           = true;
@@ -458,28 +632,64 @@ index 0000000..5a24712
 +   settings->bools.menu_show_load_content_animation = false;
 +}
 +
-+/* 3D cores' internal resolution: the Switch 2 has the GPU and the
-+ * 1080p panel for 1440x1080 and the CPU for PS1 at twice the resolution */
++const char *zeton_shader_preset(enum rarch_shader_type type)
++{
++   if (!zeton_st.active || !zeton_st.sharp)
++      return NULL;
++   if (type == RARCH_SHADER_SLANG)
++      return ZETON_SHADER_DIR "/sharp.slangp";
++   if (type == RARCH_SHADER_GLSL)
++      return ZETON_SHADER_DIR "/sharp.glslp";
++   return NULL;
++}
++
++/* 3D cores' resolution. Switch 2: 1440x1080 fills the panel exactly,
++ * its GPU has room for 4x MSAA on top. Switch 1: 3x N64 fills the 720p
++ * handheld panel, docked the 1080p TV. PS1: 2x, the most the core has */
++static const char *zeton_upscaled(const char *key)
++{
++   if (string_is_equal(key, "mupen64plus-43screensize"))
++   {
++#ifdef __SWITCH2__
++      return "1440x1080";
++#else
++      return appletGetOperationMode() == AppletOperationMode_Console
++         ? "1440x1080" : "960x720";
++#endif
++   }
++#ifdef __SWITCH2__
++   if (string_is_equal(key, "mupen64plus-MultiSampling"))
++      return "4";
++#endif
++   if (string_is_equal(key, "pcsx_rearmed_neon_enhancement_enable"))
++      return "enabled";
++   return NULL;
++}
++
 +const char *zeton_core_option(const char *key)
 +{
-+   static const char *const opts[][2] = {
++   static const char *const native[][2] = {
 +#ifdef __SWITCH2__
-+      /* RetroArch here draws with Vulkan, GLideN64 needs desktop GL */
-+      { "mupen64plus-rdp-plugin",               "parallel"  },
-+      { "mupen64plus-parallel-rdp-upscaling",   "2x"        },
-+      { "mupen64plus-43screensize",             "1440x1080" },
-+      { "pcsx_rearmed_neon_enhancement_enable", "enabled"   },
-+#else
-+      { "mupen64plus-43screensize",             "640x480"   },
-+      { "pcsx_rearmed_neon_enhancement_enable", "disabled"  },
++      /* GLideN64 on GLES 3 for now: parallel-RDP is slow here */
++      { "mupen64plus-rdp-plugin",               "gliden64" },
++      { "mupen64plus-rsp-plugin",               "hle"      },
 +#endif
++      { "mupen64plus-43screensize",             "640x480"  },
++      { "mupen64plus-MultiSampling",            "0"        },
++      { "pcsx_rearmed_neon_enhancement_enable", "disabled" },
 +   };
 +   size_t i;
 +   if (!zeton_st.active || !key)
 +      return NULL;
-+   for (i = 0; i < sizeof(opts) / sizeof(opts[0]); i++)
-+      if (string_is_equal(key, opts[i][0]))
-+         return opts[i][1];
++   if (zeton_st.upscale)
++   {
++      const char *v = zeton_upscaled(key);
++      if (v)
++         return v;
++   }
++   for (i = 0; i < sizeof(native) / sizeof(native[0]); i++)
++      if (string_is_equal(key, native[i][0]))
++         return native[i][1];
 +   return NULL;
 +}
 +
@@ -491,6 +701,57 @@ index 0000000..5a24712
 +static bool zeton_fast(void)
 +{
 +   return (runloop_state_get_ptr()->flags & RUNLOOP_FLAG_FASTMOTION) != 0;
++}
++
++/* The CPU clock follows the game, for the battery: profile 0 is the
++ * fastest, 3 stock and the floor. A late frame goes straight to the top,
++ * a few busy ones a step up; a step down only after ZETON_GOV_QUIET frames
++ * that would still fit comfortably at the lower clock */
++#define ZETON_GOV_QUIET  600
++#define ZETON_GOV_WINDOW 60
++#define ZETON_GOV_FLOOR  3
++
++static unsigned zeton_gov_quiet, zeton_gov_busy, zeton_gov_frames;
++
++void zeton_frame_done(int64_t usec)
++{
++   settings_t *settings = config_get_ptr();
++   unsigned p           = settings->uints.libnx_overclock;
++   unsigned np          = p;
++   double fps           = video_state_get_ptr()->av_info.timing.fps;
++   float load;
++
++   if (!zeton_st.active || zeton_fast() || usec <= 0 || fps <= 0.0)
++      return;
++   load = (float)((double)usec * fps / 1000000.0);
++
++   if (++zeton_gov_frames >= ZETON_GOV_WINDOW)
++      zeton_gov_frames = zeton_gov_busy = 0;
++   if (load > 1.0f)
++      np = 0;
++   else if (load > 0.8f && ++zeton_gov_busy >= 3 && p > 0)
++      np = p - 1;
++   else if (p < ZETON_GOV_FLOOR)
++   {
++      unsigned hz   = SWITCH_CPU_SPEEDS_VALUES[p];
++      unsigned next = SWITCH_CPU_SPEEDS_VALUES[p + 1];
++      if (hz && next && load * hz / next < 0.7f)
++      {
++         if (++zeton_gov_quiet >= ZETON_GOV_QUIET)
++            np = p + 1;
++      }
++      else
++         zeton_gov_quiet = 0;
++   }
++   if (p > ZETON_GOV_FLOOR)
++      np = ZETON_GOV_FLOOR;
++
++   if (np != p)
++   {
++      settings->uints.libnx_overclock = np;
++      libnx_apply_overclock();
++      zeton_gov_quiet = zeton_gov_busy = 0;
++   }
 +}
 +
 +static uint32_t zeton_pixel(const uint8_t *row, unsigned x, enum retro_pixel_format fmt)
@@ -787,6 +1048,49 @@ index 0000000..5a24712
 +   img.height        = ZETON_TEX;
 +   img.supports_rgba = gfx_surface_wants_rgba();
 +   video_driver_texture_load(&img, TEXTURE_FILTER_LINEAR, &zeton_st.round_tex);
++
++   for (x = 0; x < ZETON_ART_LAST; x++)
++      for (y = 0; y < 2; y++)
++      {
++         static uint32_t art[128 * 128];
++         char path[128];
++         uint32_t hdr[2];
++         unsigned j;
++         FILE *f;
++         snprintf(path, sizeof(path), "sdmc:/config/zeton/menu/%s-%s.argb",
++               zeton_art_name[x], y ? "dark" : "light");
++         if (!(f = fopen(path, "rb")))
++            continue;
++         if (fread(hdr, sizeof(hdr), 1, f) == 1 && hdr[0] == 128 && hdr[1] == 128
++               && fread(art, 4, 128 * 128, f) == 128 * 128)
++         {
++            if (img.supports_rgba)
++               for (j = 0; j < 128 * 128; j++)
++               {
++                  uint32_t c = art[j];
++                  art[j] = (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF);
++               }
++            img.pixels = art;
++            img.width  = 128;
++            img.height = 128;
++            video_driver_texture_load(&img, TEXTURE_FILTER_LINEAR, &zeton_st.art_tex[x][y]);
++         }
++         fclose(f);
++      }
++}
++
++/* false when Жeton has not made the picture */
++static bool zeton_art(gfx_display_t *p_disp, void *userdata, unsigned dims,
++      unsigned art, float x, float y, float size)
++{
++   float col[16];
++   uintptr_t *tex = &zeton_st.art_tex[art][zeton_st.dark ? 1 : 0];
++   if (!*tex)
++      return false;
++   zeton_color(col, 0xFFFFFF, 1.0f);
++   gfx_display_draw_quad(p_disp, userdata, dims, x, y,
++         VIDEO_SCALE_PACK((unsigned)(size + 0.5f), (unsigned)(size + 0.5f)), dims, col, tex);
++   return true;
 +}
 +
 +static void zeton_widget_context_destroy(void)
@@ -794,9 +1098,17 @@ index 0000000..5a24712
 +   if (zeton_st.round_tex)
 +      video_driver_texture_unload(&zeton_st.round_tex);
 +   zeton_st.round_tex = 0;
++   unsigned i, j;
 +   if (zeton_st.blur_tex)
 +      video_driver_texture_unload(&zeton_st.blur_tex);
 +   zeton_st.blur_tex = 0;
++   for (i = 0; i < ZETON_ART_LAST; i++)
++      for (j = 0; j < 2; j++)
++         if (zeton_st.art_tex[i][j])
++         {
++            video_driver_texture_unload(&zeton_st.art_tex[i][j]);
++            zeton_st.art_tex[i][j] = 0;
++         }
 +}
 +
 +static void zeton_round(gfx_display_t *p_disp, void *userdata,
@@ -867,7 +1179,10 @@ index 0000000..5a24712
 +   float progress  = -1.0f;
 +   float a         = 1.0f;
 +   float col[16];
-+   float tw, pw, ph, px, py, pad;
++   float tw, pw, ph, px, py, pad, k;
++#ifdef __SWITCH2__
++   s *= 1.5f; /* read from the handheld's distance */
++#endif
 +
 +   if (zeton_st.hold > 0 && zeton_st.hold < ZETON_HOLD_FRAMES)
 +   {
@@ -886,9 +1201,13 @@ index 0000000..5a24712
 +   if (!font->font)
 +      return;
 +
-+   pad = 24.0f * s;
-+   ph  = 48.0f * s;
-+   tw  = font_driver_get_message_width(font->font, txt, strlen(txt), 1.0f);
++   /* the widget font follows RetroArch's scaling; the pill keeps its own size */
++   k   = font->line_height > 0.0f ? 23.0f * s / font->line_height : 1.0f;
++   if (k > 1.0f)
++      k = 1.0f;
++   pad = 28.0f * s;
++   ph  = 50.0f * s;
++   tw  = font_driver_get_message_width(font->font, txt, strlen(txt), k);
 +   pw  = tw + 2.0f * pad + 20.0f * s;
 +   px  = (vw - pw) / 2.0f;
 +   py  = 28.0f * s;
@@ -896,21 +1215,21 @@ index 0000000..5a24712
 +   zeton_color(col, panel_rgb, 0.96f * a);
 +   zeton_round(p_disp, userdata, dims, mat, px, py, pw, ph, ph / 2.0f, col);
 +   zeton_color(col, ZETON_BRAND, a);
-+   zeton_round(p_disp, userdata, dims, mat, px + pad - 2.0f * s, py + ph / 2.0f - 6.0f * s,
-+         12.0f * s, 12.0f * s, 6.0f * s, col);
++   zeton_round(p_disp, userdata, dims, mat, px + pad - 2.0f * s, py + ph / 2.0f - 5.0f * s,
++         10.0f * s, 10.0f * s, 5.0f * s, col);
 +   if (progress >= 0.0f)
 +   {
 +      float bw = pw - 2.0f * pad;
 +      zeton_color(col, ink, 0.15f);
-+      zeton_round(p_disp, userdata, dims, mat, px + pad, py + ph - 9.0f * s,
-+            bw, 4.0f * s, 2.0f * s, col);
++      zeton_round(p_disp, userdata, dims, mat, px + pad, py + ph - 8.0f * s,
++            bw, 3.0f * s, 1.5f * s, col);
 +      zeton_color(col, ZETON_BRAND, 1.0f);
-+      zeton_round(p_disp, userdata, dims, mat, px + pad, py + ph - 9.0f * s,
-+            bw * progress, 4.0f * s, 2.0f * s, col);
++      zeton_round(p_disp, userdata, dims, mat, px + pad, py + ph - 8.0f * s,
++            bw * progress, 3.0f * s, 1.5f * s, col);
 +   }
-+   gfx_widgets_draw_text(font, txt, px + pad + 20.0f * s,
-+         py + ph / 2.0f - (progress >= 0.0f ? 2.0f * s : 0.0f) + font->line_centre_offset,
-+         dims, (ink << 8) | (unsigned)(a * 255.0f), TEXT_ALIGN_LEFT, true);
++   zeton_draw_text(font, txt, px + pad + 20.0f * s,
++         py + ph / 2.0f - (progress >= 0.0f ? 2.0f * s : 0.0f), k,
++         dims, (ink << 8) | (unsigned)(a * 255.0f), TEXT_ALIGN_LEFT);
 +}
 +
 +static void zeton_widget_frame(void *data, void *user_data)
@@ -1021,28 +1340,31 @@ index 0000000..5a24712
 +   zeton_color(col, panel_rgb, 1.0f);
 +   zeton_round(p_disp, userdata, dims, &mat, px, py, pw, ph, 28.0f * s, col);
 +
-+   zeton_color(col, ZETON_BRAND, 1.0f);
-+   zeton_round(p_disp, userdata, dims, &mat,
-+         px + pad, py + pad, 40.0f * s, 40.0f * s, 20.0f * s, col);
-+   /* groove ring, same proportions as the logo */
++   if (!zeton_art(p_disp, userdata, dims, ZETON_ART_LOGO, px + pad, py + pad, 40.0f * s))
 +   {
-+      float c  = 20.0f * s;
-+      float r1 = c * 22.0f / 26.0f, r2 = c * 20.0f / 26.0f;
-+      zeton_color(col, 0x6048C7, 1.0f);
-+      zeton_round(p_disp, userdata, dims, &mat, px + pad + c - r1, py + pad + c - r1,
-+            2.0f * r1, 2.0f * r1, r1, col);
 +      zeton_color(col, ZETON_BRAND, 1.0f);
-+      zeton_round(p_disp, userdata, dims, &mat, px + pad + c - r2, py + pad + c - r2,
-+            2.0f * r2, 2.0f * r2, r2, col);
-+   }
-+   /* drawn nine times over for a heavy weight */
-+   {
-+      int dx, dy;
-+      for (dy = -1; dy <= 1; dy++)
-+         for (dx = -1; dx <= 1; dx++)
-+            zeton_draw_text(bold, "\xD0\x96", px + pad + 19.0f * s + dx * 0.9f * s,
-+                  py + pad + 20.0f * s + dy * 0.6f * s, 0.95f * ZETON_FS, dims,
-+                  0xFFFFFFFF, TEXT_ALIGN_CENTER);
++      zeton_round(p_disp, userdata, dims, &mat,
++            px + pad, py + pad, 40.0f * s, 40.0f * s, 20.0f * s, col);
++      /* groove ring, same proportions as the logo */
++      {
++         float c  = 20.0f * s;
++         float r1 = c * 22.0f / 26.0f, r2 = c * 20.0f / 26.0f;
++         zeton_color(col, 0x6048C7, 1.0f);
++         zeton_round(p_disp, userdata, dims, &mat, px + pad + c - r1, py + pad + c - r1,
++               2.0f * r1, 2.0f * r1, r1, col);
++         zeton_color(col, ZETON_BRAND, 1.0f);
++         zeton_round(p_disp, userdata, dims, &mat, px + pad + c - r2, py + pad + c - r2,
++               2.0f * r2, 2.0f * r2, r2, col);
++      }
++      /* drawn nine times over for a heavy weight */
++      {
++         int dx, dy;
++         for (dy = -1; dy <= 1; dy++)
++            for (dx = -1; dx <= 1; dx++)
++               zeton_draw_text(bold, "\xD0\x96", px + pad + 19.0f * s + dx * 0.9f * s,
++                     py + pad + 20.0f * s + dy * 0.6f * s, 0.95f * ZETON_FS, dims,
++                     0xFFFFFFFF, TEXT_ALIGN_CENTER);
++      }
 +   }
 +   zeton_fit(bold->font, ZETON_FS, zeton_st.title, pw - 2.0f * pad - 56.0f * s,
 +         title, sizeof(title));
@@ -1079,11 +1401,7 @@ index 0000000..5a24712
 +   hint_y = py + ph - pad - 16.0f * s;
 +   {
 +      const char *sel_txt = zeton_text[zeton_st.lang][ZETON_T_SELECT];
-+#ifdef __SWITCH2__
-+      float gr    = 14.0f * s;
-+#else
-+      float gr    = 13.0f * s;
-+#endif
++      float gr    = 15.0f * s;
 +      /* letters sized to the circles they sit in */
 +      float small_fs = font_small->line_height > 0.0f ? 1.5f * gr / font_small->line_height : 1.0f;
 +      float sel_w = regular->font
@@ -1093,13 +1411,20 @@ index 0000000..5a24712
 +      float ax    = px + pw - pad - 8.0f * s - sel_w - 8.0f * s - 2.0f * gr;
 +      if (small_fs > 1.0f)
 +         small_fs = 1.0f;
-+      zeton_color(col, glyph, 1.0f);
-+      zeton_round(p_disp, userdata, dims, &mat, bx, hint_y - gr, 2.0f * gr, 2.0f * gr, gr, col);
-+      zeton_round(p_disp, userdata, dims, &mat, ax, hint_y - gr, 2.0f * gr, 2.0f * gr, gr, col);
-+      zeton_draw_text(font_small, "B", bx + gr, hint_y, small_fs,
-+            dims, (glyph_ink << 8) | 0xFF, TEXT_ALIGN_CENTER);
-+      zeton_draw_text(font_small, "A", ax + gr, hint_y, small_fs,
-+            dims, (glyph_ink << 8) | 0xFF, TEXT_ALIGN_CENTER);
++      if (!zeton_art(p_disp, userdata, dims, ZETON_ART_B, bx, hint_y - gr, 2.0f * gr))
++      {
++         zeton_color(col, glyph, 1.0f);
++         zeton_round(p_disp, userdata, dims, &mat, bx, hint_y - gr, 2.0f * gr, 2.0f * gr, gr, col);
++         zeton_draw_text(font_small, "B", bx + gr, hint_y, small_fs,
++               dims, (glyph_ink << 8) | 0xFF, TEXT_ALIGN_CENTER);
++      }
++      if (!zeton_art(p_disp, userdata, dims, ZETON_ART_A, ax, hint_y - gr, 2.0f * gr))
++      {
++         zeton_color(col, glyph, 1.0f);
++         zeton_round(p_disp, userdata, dims, &mat, ax, hint_y - gr, 2.0f * gr, 2.0f * gr, gr, col);
++         zeton_draw_text(font_small, "A", ax + gr, hint_y, small_fs,
++               dims, (glyph_ink << 8) | 0xFF, TEXT_ALIGN_CENTER);
++      }
 +      zeton_draw_text(regular, zeton_text[zeton_st.lang][ZETON_T_BACK],
 +            bx + 2.0f * gr + 8.0f * s, hint_y, ZETON_FS,
 +            dims, (ink << 8) | 0xFF, TEXT_ALIGN_LEFT);
@@ -1127,21 +1452,25 @@ index 0000000..5a24712
 +};
 diff --git a/zeton/zeton.h b/zeton/zeton.h
 new file mode 100644
-index 0000000..8d0b2da
+index 0000000..3dc4171
 --- /dev/null
 +++ b/zeton/zeton.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,34 @@
 +/* Zeton mode: active when the launcher left ZETON_RETURN_FILE behind
 + * (line 1: launcher path, then key=value lines). Otherwise stock RetroArch. */
 +#ifndef ZETON_H__
 +#define ZETON_H__
 +
++#include <stdint.h>
 +#include <boolean.h>
++
++#include "../gfx/video_shader_parse.h"
 +
 +#define ZETON_RETURN_FILE "sdmc:/config/zeton/return"
 +#define ZETON_CONFIG      "sdmc:/config/zeton/retroarch.cfg"
 +#define ZETON_FONT        "sdmc:/config/zeton/font.ttf"
 +#define ZETON_LOG_DIR     "sdmc:/config/zeton/logs"
++#define ZETON_SHADER_DIR  "sdmc:/config/zeton/shaders"
 +#define ZETON_ERROR_FILE  "sdmc:/config/zeton/error"  /* the game did not start */
 +
 +struct settings;
@@ -1151,8 +1480,12 @@ index 0000000..8d0b2da
 +/* true when the in-game menu took the frame */
 +bool zeton_iterate(void);
 +void zeton_deinit(void);
++/* how long the core took for a frame: sets the CPU clock */
++void zeton_frame_done(int64_t usec);
 +/* true when RetroArch's own notifications are to stay hidden */
 +bool zeton_quiet(void);
++/* our preset for this shader type, or NULL */
++const char *zeton_shader_preset(enum rarch_shader_type type);
 +/* a core option Zeton sets for this console, or NULL */
 +const char *zeton_core_option(const char *key);
 +

@@ -41,6 +41,7 @@ struct System {
     size_t coreIdx = 0;
     bool enabled = true;
     bool pixelPerfect = false;  // whole-number scaling
+    bool upscale = true;        // recommended picture: sharp 2D, higher 3D resolution
     std::vector<Game> games;
 };
 

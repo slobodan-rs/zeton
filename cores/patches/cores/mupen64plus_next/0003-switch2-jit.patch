@@ -1,0 +1,120 @@
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c b/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c
+index 98dea54..53f4652 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c
+@@ -261,9 +261,27 @@ static uintptr_t jump_table_symbols[] = {
+   (intptr_t)breakpoint
+ };
+ 
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++extern Jit new_dynarec_jit;
++static int new_dynarec_dirty;
++
++/* a publish copies the whole staging buffer: once per compiled block */
++static void new_dynarec_publish(void)
++{
++    if (!new_dynarec_dirty)
++        return;
++    new_dynarec_dirty = 0;
++    jitTransitionToWritable(&new_dynarec_jit);
++    jitTransitionToExecutable(&new_dynarec_jit);
++}
++#endif
++
+ static void cache_flush(char* start, char* end)
+ {
+-#ifndef WIN32
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++    (void)start; (void)end;
++    new_dynarec_dirty = 1;
++#elif !defined(WIN32)
+     // Don't rely on GCC's __clear_cache implementation, as it caches
+     // icache/dcache cache line sizes, that can vary between cores on
+     // big.LITTLE architectures.
+@@ -4666,5 +4684,10 @@ static void arch_init(void) {
+     ptr3+=2;
+   }
+ 
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++  cache_flush(NULL, NULL);
++  new_dynarec_publish();
++#else
+   __clear_cache((char *)base_addr+(1<<TARGET_SIZE_2)-JUMP_TABLE_SIZE,(char *)base_addr+(1<<TARGET_SIZE_2));
++#endif
+ }
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.h b/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.h
+index 79978d6..455b391 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.h
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.h
+@@ -7,6 +7,11 @@
+ #define EXCLUDE_REG 29 /* FP */
+ 
+ //#define DISABLE_BLOCK_LINKING 1
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++/* each change to code costs a publish of the whole JIT buffer there,
++ * so blocks are found through the hash table instead of patched in */
++#define DISABLE_BLOCK_LINKING 1
++#endif
+ #define NATIVE_64 1
+ #define HOST_IMM8 1
+ //#define HAVE_CMOV_IMM 1
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+index 1e8f261..b7aef4a 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -8703,7 +8703,11 @@ static void pagespan_ds(void)
+ }
+ 
+ /**** Recompiler ****/
+-#ifdef HAVE_LIBNX
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++/* Switch 2: code is written to a staging buffer and published by
++ * jitTransitionToExecutable, see new_dynarec_publish */
++Jit new_dynarec_jit;
++#elif defined(HAVE_LIBNX)
+ ALIGN(4096, char jit_memory[33554432]) __attribute__((section(".text")));
+ #endif
+ void new_dynarec_init(void)
+@@ -8730,7 +8734,13 @@ void new_dynarec_init(void)
+ #endif
+ 
+ #if CACHE_ADDR==DOUBLE_CACHE_ADDR
+-#ifdef HAVE_LIBNX
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++  if (R_FAILED(jitCreate(&new_dynarec_jit, 1<<TARGET_SIZE_2)))
++    DebugMessage(M64MSG_ERROR, "jitCreate failed");
++  jitTransitionToWritable(&new_dynarec_jit);
++  base_addr = jitGetRwAddr(&new_dynarec_jit);
++  base_addr_rx = jitGetRxAddr(&new_dynarec_jit);
++#elif defined(HAVE_LIBNX)
+   base_addr = mmap((u_char *)jit_memory, 1<<TARGET_SIZE_2, 0,0,0,0);
+   base_addr_rx = (void*)jit_memory;
+ #else
+@@ -8842,6 +8852,8 @@ void new_dynarec_cleanup(void)
+ #if !defined(RECOMP_DBG)
+   #if defined(WIN32)
+     VirtualFree(base_addr, 0, MEM_RELEASE);
++  #elif defined(HAVE_LIBNX) && defined(__SWITCH2__)
++    jitClose(&new_dynarec_jit);
+   #elif NEW_DYNAREC == NEW_DYNAREC_ARM64 && CACHE_ADDR!=FIXED_CACHE_ADDR
+     if (munmap (base_addr_rx, 1<<TARGET_SIZE_2) < 0) {DebugMessage(M64MSG_ERROR, "munmap() failed");}
+   #else
+@@ -8853,7 +8865,18 @@ void new_dynarec_cleanup(void)
+ #endif
+ }
+ 
++#if defined(HAVE_LIBNX) && defined(__SWITCH2__)
++static int new_recompile_block_impl(int addr);
+ int new_recompile_block(int addr)
++{
++  int r=new_recompile_block_impl(addr);
++  new_dynarec_publish();
++  return r;
++}
++static int new_recompile_block_impl(int addr)
++#else
++int new_recompile_block(int addr)
++#endif
+ {
+ #if defined(RECOMPILER_DEBUG) && !defined(RECOMP_DBG)
+   recomp_dbg_block(addr);

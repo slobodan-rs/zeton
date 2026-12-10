@@ -171,6 +171,7 @@ void Config::load() {
         }
         if (kv.count("rom_dir")) s.romDir = kv["rom_dir"];
         if (kv.count("integer_scale")) s.pixelPerfect = !(kv["integer_scale"] == "0" || lower(kv["integer_scale"]) == "false");
+        if (kv.count("upscale")) s.upscale = !(kv["upscale"] == "0" || lower(kv["upscale"]) == "false");
         if (kv.count("thumbnails")) s.thumbs = kv["thumbnails"];
         if (kv.count("extensions")) { s.exts = splitList(lower(kv["extensions"])); }
         if (kv.count("cores")) s.cores = splitList(kv["cores"]);
@@ -205,6 +206,7 @@ void Config::save() const {
     fprintf(f, "; resume: with Zeton cores, continue a game where you left off\n");
     fprintf(f, "; art: box, title or snap (the others are used when it is missing)\n");
     fprintf(f, "; integer_scale=1 (per platform): pixel perfect, scale games by whole numbers only\n");
+    fprintf(f, "; upscale=0 (per platform): the emulator's own picture instead of the recommended one\n");
     fprintf(f, "[general]\ncores_dir=%s\nroms_root=%s\nshow_empty=%d\nauto_scrape=%d\nresume=%d\nart=%s\ntheme=%s\nlanguage=%s\n\n", coresDir.c_str(),
             romsRoot.c_str(), showEmpty ? 1 : 0, autoScrape ? 1 : 0, resume ? 1 : 0,
             artKind == 1 ? "title" : artKind == 2 ? "snap" : "box", theme.c_str(), language.c_str());
@@ -218,6 +220,7 @@ void Config::save() const {
         if (!s.cores.empty()) fprintf(f, "core=%s\n", s.cores[s.coreIdx].c_str());
         if (!s.enabled) fprintf(f, "enabled=0\n");
         if (s.pixelPerfect) fprintf(f, "integer_scale=1\n");
+        if (!s.upscale) fprintf(f, "upscale=0\n");
         fprintf(f, "\n");
     }
     fclose(f);

@@ -799,14 +799,14 @@ static std::string upscaleInfo(const System& s) {
     int panel = tv ? 1080 : 720;
 #endif
     if (s.id == "n64") {
-        if (!s.upscale) return "320×240 → 640×480";
+        if (!s.upscale) return "320×240  ›  640×480";
 #ifdef ZETON_SWITCH2
-        return "320×240 → 1440×1080, 4× MSAA";
+        return "320×240  ›  1440×1080, 4× MSAA";
 #else
-        return tv ? "320×240 → 1440×1080" : "320×240 → 960×720";
+        return tv ? "320×240  ›  1440×1080" : "320×240  ›  960×720";
 #endif
     }
-    if (s.id == "psx") return s.upscale ? std::string("320×240 → 640×480, ") + tr("the most this emulator can do") : "320×240";
+    if (s.id == "psx") return s.upscale ? std::string("320×240  ›  640×480, ") + tr("the most this emulator can do") : "320×240";
     static const std::map<std::string, std::pair<int, int>> native = {
         {"nes", {256, 240}}, {"snes", {256, 224}}, {"gb", {160, 144}}, {"gbc", {160, 144}}, {"gba", {240, 160}},
         {"md", {320, 224}},  {"sms", {256, 192}},  {"gg", {160, 144}}, {"pce", {256, 240}}};
@@ -815,7 +815,7 @@ static std::string upscaleInfo(const System& s) {
     float k = (float)panel / it->second.second;
     if (s.pixelPerfect) k = floorf(k);
     char buf[64];
-    snprintf(buf, sizeof buf, "%d×%d → ×%.*f", it->second.first, it->second.second, k == floorf(k) ? 0 : 1, k);
+    snprintf(buf, sizeof buf, "%d×%d  ›  ×%.*f", it->second.first, it->second.second, k == floorf(k) ? 0 : 1, k);
     return s.upscale ? std::string(buf) + ", " + tr("sharp, no blur") : std::string(buf);
 }
 
@@ -1252,7 +1252,7 @@ static int lastTabIdx = -1;
 
 static void drawCardRect(const Game& g, int x, int y, int w, int h, float e /*1 = selected*/, bool star = true,
                          int rad = -1, SDL_Texture* pic = nullptr) {
-    int bw = (int)(3 + 4 * e);
+    int bw = (int)(3 + 2 * e);
     int r = rad >= 0 ? rad : std::max(w, h) * CARD_R / CARD_PX;
     dropShadow(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, (int)(8 + 10 * e), (uint8_t)(45 + 45 * e), (int)(3 + 5 * e));
     float pulse = .5f + .5f * sinf(SDL_GetTicks() / 1000.f * 4.f);
@@ -1414,7 +1414,7 @@ static void drawBottomBar() {
 // Favorites: a board of small grid units. Every game has a size; its width
 // follows the system's picture shape. + or Y opens a menu to resize or move; or drag.
 // rows are BU tall, columns a finer CU wide so a tile's width can follow its box
-static const int BU = 40, CU = 16, BGAP = 32, BROWS = 12, BOARD_Y = 170;
+static const int BU = 40, CU = 2, BGAP = 30, BROWS = 12, BOARD_Y = 170;
 static const int BVIEW_COLS = (W - 128 + BGAP) / CU, BVIEW_W = BVIEW_COLS * CU - BGAP, BOARD_X = (W - BVIEW_W) / 2;
 static const int BOARD_H = BROWS * BU - BGAP;
 static const int TILE_ROWS[3] = {4, 6, 12};  // a third, a half, the whole column
@@ -1527,7 +1527,7 @@ static void saveBoard() {
 
 static Placed spanOf(const Game& g, const Spot& s) {
     int h = TILE_ROWS[s.size], hp = h * BU - BGAP;
-    int w = std::max(4, (int)((hp * artAspect(g.sysId) + BGAP) / CU + .5f));
+    int w = std::max(64 / CU, (int)((hp * artAspect(g.sysId) + BGAP) / CU + .5f));
     return {s.x, s.y, w, h};
 }
 
@@ -2376,13 +2376,27 @@ static void drawSettings() {
     if (nextSelectable(rows, setRow, -1) == setRow) setScroll = std::min(setScroll, setRow);
     setScroll = std::max(0, std::min(setScroll, (int)rows.size() - vis));
 
+    // a platform's facts sit in a box, so they don't read as buttons
+    if (editSys >= 0 && !picking) {
+        int end = std::min((int)rows.size(), setScroll + vis);
+        for (int a = setScroll; a < end;) {
+            if (rows[a].kind != ROW_INFO) { a++; continue; }
+            int b = a;
+            while (b < end && rows[b].kind == ROW_INFO) b++;
+            int ny = cy + (a - setScroll) * ROW_H + 4, nh = (b - a) * ROW_H - 10;
+            fillRound(cx - 16, ny, cw + 24, nh, 16, mix(panel, col::ink, darkTheme ? .22f : .14f));
+            fillRound(cx - 14, ny + 2, cw + 20, nh - 4, 14, mix(panel, col::ink, darkTheme ? .05f : .025f));
+            for (int k = a + 1; k < b; k++) fillRect(cx, cy + (k - setScroll) * ROW_H - 2, cw - 8, 1, col::ink3, 60);
+            a = b;
+        }
+    }
     for (int i = setScroll; i < (int)rows.size() && i < setScroll + vis; i++) {
         SRow& r = rows[i];
         int y = cy + (i - setScroll) * ROW_H;
         bool cur = setInContent && i == setRow && r.kind != ROW_INFO;
         if (cur) {
             fillRound(cx - 16, y - 2, cw + 24, ROW_H - 6, 16, frame);
-            fillRound(cx - 12, y + 2, cw + 16, ROW_H - 14, 13, hi);
+            fillRound(cx - 13, y + 1, cw + 18, ROW_H - 12, 14, hi);
         }
         int mid = y + (ROW_H - 10) / 2;
         int tx = cx;
@@ -2750,8 +2764,8 @@ int main(int argc, char** argv) {
         settingsOpen = true;
         settingsAnim = 1;
         setSec = std::max(0, std::min(SEC_COUNT - 1, atoi(st)));
-        if (const char* r = strchr(st, 'r')) { setInContent = true; setRow = atoi(r + 1); }
         if (const char* e = strchr(st, 'e')) { setInContent = true; editSys = atoi(e + 1); setRow = 1; }
+        if (const char* r = strchr(st, 'r')) { setInContent = true; setRow = atoi(r + 1); }
         if (strchr(st, 'p')) { setInContent = true; pickerStart(-1, "sdmc:/"); }
     }
     // ZETON_ARRANGE=1: the arrange menu open on Favorites

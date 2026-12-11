@@ -487,6 +487,12 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Sharp pixels across the whole screen, no blur", {"Оштри пиксели преко целог екрана, без замућења", "Чёткие пиксели на весь экран, без размытия", "Pixel nitidi su tutto lo schermo, senza sfocatura", "Pixels nets sur tout l'écran, sans flou", "Píxeles nítidos en toda la pantalla, sin desenfoque"}},
     {"sharp, no blur", {"оштро, без замућења", "чётко, без размытия", "nitido, senza sfocatura", "net, sans flou", "nítido, sin desenfoque"}},
     {"the most this emulator can do", {"највише што овај емулатор може", "максимум для этого эмулятора", "il massimo per questo emulatore", "le maximum de cet émulateur", "lo máximo de este emulador"}},
+    {"View", {"Приказ", "Вид", "Vista", "Vue", "Vista"}},
+    {"Game list", {"Листа игара", "Список игр", "Elenco giochi", "Liste des jeux", "Lista de juegos"}},
+    {"Horizontal", {"Хоризонтално", "Горизонтально", "Orizzontale", "Horizontale", "Horizontal"}},
+    {"Vertical", {"Вертикално", "Вертикально", "Verticale", "Verticale", "Vertical"}},
+    {"Games run across the screen", {"Игре иду преко екрана", "Игры идут по горизонтали", "I giochi scorrono in orizzontale", "Les jeux défilent horizontalement", "Los juegos van en horizontal"}},
+    {"Games run down the screen", {"Игре иду низ екран", "Игры идут по вертикали", "I giochi scorrono in verticale", "Les jeux défilent verticalement", "Los juegos van en vertical"}},
     {"Continue where you left off", {"Настави где си стао", "Продолжать с того же места", "Riprendi da dove avevi lasciato", "Reprendre là où vous en étiez", "Continuar donde lo dejaste"}},
     {"Saves the game when you exit and picks up from there next time", {"Игра се чува при изласку и следећи пут наставља одатле", "Игра сохраняется при выходе и продолжится с того же места", "Salva la partita quando esci e la riprende da lì la volta dopo", "Sauvegarde la partie en quittant et la reprend au même endroit", "Guarda la partida al salir y la retoma desde ahí la próxima vez"}},
     {"Press + and − together during a game", {"Притисни + и − заједно током игре", "Нажмите + и − вместе во время игры", "Premi + e − insieme durante il gioco", "Appuyez sur + et − ensemble en jeu", "Pulsa + y − a la vez durante la partida"}},
@@ -1286,15 +1292,20 @@ static void drawCardRect(const Game& g, int x, int y, int w, int h, float e /*1 
     }
 }
 
-static void drawCard(const Game& g, int x, int y, int s, float e, bool star = true) {
-    // the system's picture shape, fitted into the s x s slot
+// the system's picture shape for an s x s slot
+static void cardSize(const Game& g, int s, int& w, int& h) {
     float asp = artAspect(g.sysId);
-    int w = asp < 1 ? (int)(s * asp + .5f) : s, h = asp > 1 ? (int)(s / asp + .5f) : s;
+    w = asp < 1 ? (int)(s * asp + .5f) : s, h = asp > 1 ? (int)(s / asp + .5f) : s;
     if (asp > 1.2f) {  // wide boxes (SNES, N64) would look small; give them the area of a square
         float k = sqrtf(asp);
         w = (int)(w * k + .5f);
         h = (int)(h * k + .5f);
     }
+}
+
+static void drawCard(const Game& g, int x, int y, int s, float e, bool star = true) {
+    int w, h;
+    cardSize(g, s, w, h);
     drawCardRect(g, x + (s - w) / 2, y + (s - h) / 2, w, h, e, star);
 }
 
@@ -1319,6 +1330,42 @@ static void drawColumn(Tab& t) {
         int s = (int)(SMALL + (BIG - SMALL) * e);
         float cy = MID_Y + d * (SMALL + GAP) + (d < 0 ? -1 : 1) * std::min(ad, 1.f) * (BIG - SMALL) / 2.f;
         drawCard(t.games[i], COL_X, (int)(cy - s / 2.f), s, e);
+    }
+}
+
+// the horizontal list: the selected game big at the left, the rest following to the right
+static const int ROW_Y = 420, ROW_SMALL = 196, ROW_GAP = 26;
+static void drawRow(Tab& t) {
+    int n = (int)t.games.size();
+    if (lastTabIdx != tabIdx) { lastTabIdx = tabIdx; scrollF = (float)t.sel; }
+    scrollF += (t.sel - scrollF) * std::min(1.f, dt * 14);
+    if (fabsf(t.sel - scrollF) < .002f) scrollF = (float)t.sel;
+    if (n == 0) return;
+    // cards keep their own widths; the one at scrollF has its left edge at COL_X
+    int lo = std::max(0, (int)floorf(scrollF) - 3), hi = std::min(n - 1, (int)floorf(scrollF) + 8);
+    std::vector<float> xs(n), ws(n);
+    std::vector<int> sz(n), hs(n);
+    for (int i = lo; i <= hi; i++) {
+        float e = std::max(0.f, 1 - fabsf(i - scrollF));
+        sz[i] = (int)(ROW_SMALL + (BIG - ROW_SMALL) * e);
+        int w, h;
+        cardSize(t.games[i], sz[i], w, h);
+        ws[i] = (float)w;
+        hs[i] = h;
+    }
+    int base = std::max(lo, std::min(hi, (int)floorf(scrollF)));
+    float frac = scrollF - base;
+    xs[base] = COL_X - frac * (ws[base] + ROW_GAP);
+    for (int i = base + 1; i <= hi; i++) xs[i] = xs[i - 1] + ws[i - 1] + ROW_GAP;
+    for (int i = base - 1; i >= lo; i--) xs[i] = xs[i + 1] - ROW_GAP - ws[i];
+    std::vector<std::pair<float, int>> order;
+    for (int i = lo; i <= hi; i++)
+        if (xs[i] < W && xs[i] + ws[i] > 0) order.push_back({-fabsf(i - scrollF), i});
+    std::sort(order.begin(), order.end());
+    for (auto& o : order) {
+        int i = o.second;
+        float e = std::max(0.f, 1 - fabsf(i - scrollF));
+        drawCardRect(t.games[i], (int)xs[i], ROW_Y - hs[i] / 2, (int)ws[i], hs[i], e, true);
     }
 }
 
@@ -1357,7 +1404,8 @@ static void drawChip(int& x, int y, const std::string& label, uint32_t bg, uint3
 }
 
 static void drawDetail(Tab& t) {
-    const int x = COL_X + BIG + 64, maxW = W - x - 70;
+    const bool below = cfg.rowView;  // the horizontal list: text above the row
+    const int x = below ? COL_X : COL_X + BIG + 64, maxW = W - x - 70;
     const Game* g = currentGame();
     if (!g) {
         drawText(tr("No games here yet"), x, MID_Y - 40, F_XL, col::ink);
@@ -1368,26 +1416,31 @@ static void drawDetail(Tab& t) {
 
     int lineH = 56;
     int blockH = 34 + 18 + lineH + (g->tags.empty() ? 0 : 34) + 24 + 34;
-    int y = MID_Y - blockH / 2;
+    int y = below ? 108 : MID_Y - blockH / 2;
 
     int cx = x;
     if (s) drawChip(cx, y, s->name, s->color, onColor(s->color));
+    bool noCore = s && !s->cores.empty() && !fileExists(cfg.corePath(*s));
+    if (below && noCore) drawChip(cx, y, tr("Core not installed"), col::danger, 0xFFFFFF);
+    if (below && t.games.size() > 1)
+        drawText(std::to_string(t.sel + 1) + " / " + std::to_string(t.games.size()), W - 70, y + 17 - capMidOf(F_S), F_S, col::ink3, 2);
     y += 34 + 18;
     drawMarquee(g->title, x, y, F_TITLE, col::ink, maxW);
     y += lineH;
     if (!g->tags.empty()) { drawText(g->tags, x, y + 6, F_M, col::ink2, 0, maxW); y += 40; }
+    if (below) return;  // the card's star already says favorite
     y += 24;
 
     cx = x;
-    if (s && !s->cores.empty() && !fileExists(cfg.corePath(*s)))
-        drawChip(cx, y, tr("Core not installed"), col::danger, 0xFFFFFF);
+    if (noCore) drawChip(cx, y, tr("Core not installed"), col::danger, 0xFFFFFF);
     if (cfg.isFavorite(g->path)) drawChip(cx, y, tr("Favorite"), col::star, col::darkInk);
-    if (t.games.size() > 1)
+    if (!below && t.games.size() > 1)
         drawText(std::to_string(t.sel + 1) + " / " + std::to_string(t.games.size()), x, y + 52, F_S, col::ink3);
 }
 
 static bool boardEdit = false, editMoving = false;  // the menu is open; moving the tile
 static bool onBoard();
+static bool isGrid(const Tab& t);
 
 static void drawBottomBar() {
     const int cy = H - 42;
@@ -1402,6 +1455,7 @@ static void drawBottomBar() {
         x += drawHint(x, cy, "-", "Settings");
         drawExitHint(x, cy);
         if (onBoard()) hints.push_back({"+", "Arrange"});
+        else if (!tabs.empty() && !isGrid(tabs[tabIdx])) hints.push_back({"Y", "View"});
         hints.push_back({"X", "Favorite"});
         hints.push_back({"A", "Play"});
     }
@@ -2295,6 +2349,10 @@ static std::vector<SRow> settingsRows() {
             applyThemeSetting();
         };
         rows.push_back(r);
+        r = SRow{tr("Game list"), tr(cfg.rowView ? "Games run across the screen" : "Games run down the screen"), ROW_CHOICE};
+        r.value = tr(cfg.rowView ? "Horizontal" : "Vertical");
+        r.act = [](int) { cfg.rowView = !cfg.rowView; cfg.save(); };
+        rows.push_back(r);
         break;
     }
     case SEC_ABOUT: {
@@ -2520,7 +2578,8 @@ static void drawFrame() {
             drawGridCaption(t);
             drawBoardMenu(t);
         } else {
-            drawColumn(t);
+            if (cfg.rowView) drawRow(t);
+            else drawColumn(t);
             drawEdgeFades();
             drawDetail(t);
         }
@@ -2822,6 +2881,13 @@ int main(int argc, char** argv) {
         } else {
         // + (or Y) on Favorites arranges the board; leaving is holding B
         if ((down & (HidNpadButton_Plus | HidNpadButton_Y)) && onBoard()) editStart(tabs[tabIdx]);
+        // Y on a system list: the other way round, remembered
+        else if ((down & HidNpadButton_Y) && !tabs.empty() && !isGrid(tabs[tabIdx])) {
+            cfg.rowView = !cfg.rowView;
+            cfg.save();
+            lastTabIdx = -1;
+            showToast(tr(cfg.rowView ? "Horizontal" : "Vertical"));
+        }
         // B has to be pressed here, not held over from settings
         if (down & HidNpadButton_B) { exitHoldFrom = now; showToast(tr("Hold B to exit")); }
         if (exitHoldFrom && (held & HidNpadButton_B)) {
@@ -2850,9 +2916,11 @@ int main(int argc, char** argv) {
                 if (hmove) t.sel = boardNeighbor(t.sel, hmove, 0);
                 if (t.sel != was) boardShow(board[t.sel]);
             } else {
-                if (move && n) t.sel = (t.sel + move + n) % n;
-                if (down & HidNpadButton_AnyRight && n) t.sel = std::min(n - 1, t.sel + 5);
-                if (down & HidNpadButton_AnyLeft && n) t.sel = std::max(0, t.sel - 5);
+                // along the list one game at a time, across it five
+                int along = cfg.rowView ? hmove : move, jump = cfg.rowView ? move : hmove;
+                if (along && n) t.sel = cfg.rowView ? std::max(0, std::min(n - 1, t.sel + along)) : (t.sel + along + n) % n;
+                if (jump > 0 && n) t.sel = std::min(n - 1, t.sel + 5);
+                if (jump < 0 && n) t.sel = std::max(0, t.sel - 5);
             }
             if (tabs.size() > 1 && (down & (HidNpadButton_R | HidNpadButton_ZR))) {
                 tabIdx = (tabIdx + 1) % tabs.size();

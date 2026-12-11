@@ -143,6 +143,7 @@ void Config::load() {
         std::string l = lower(g["language"]);
         language = (l == "sr" || l == "ru" || l == "it" || l == "fr" || l == "es") ? l : "en";
     }
+    if (g.count("list_view")) rowView = g["list_view"] != "vertical";
     if (g.count("art")) artKind = g["art"] == "title" ? 1 : g["art"] == "snap" ? 2 : 0;
     if (g.count("resume")) resume = !(g["resume"] == "0" || lower(g["resume"]) == "false");
     if (g.count("auto_scrape")) autoScrape = !(g["auto_scrape"] == "0" || lower(g["auto_scrape"]) == "false");
@@ -204,12 +205,13 @@ void Config::save() const {
     fprintf(f, "; roms_root: platforms without their own rom_dir use <roms_root>/<platform>\n");
     fprintf(f, "; language: en, sr (Serbian, Cyrillic), ru, it, fr or es\n");
     fprintf(f, "; resume: with Zeton cores, continue a game where you left off\n");
+    fprintf(f, "; list_view: horizontal or vertical (the system lists)\n");
     fprintf(f, "; art: box, title or snap (the others are used when it is missing)\n");
     fprintf(f, "; integer_scale=1 (per platform): pixel perfect, scale games by whole numbers only\n");
     fprintf(f, "; upscale=0 (per platform): the emulator's own picture instead of the recommended one\n");
-    fprintf(f, "[general]\ncores_dir=%s\nroms_root=%s\nshow_empty=%d\nauto_scrape=%d\nresume=%d\nart=%s\ntheme=%s\nlanguage=%s\n\n", coresDir.c_str(),
+    fprintf(f, "[general]\ncores_dir=%s\nroms_root=%s\nshow_empty=%d\nauto_scrape=%d\nresume=%d\nart=%s\ntheme=%s\nlanguage=%s\nlist_view=%s\n\n", coresDir.c_str(),
             romsRoot.c_str(), showEmpty ? 1 : 0, autoScrape ? 1 : 0, resume ? 1 : 0,
-            artKind == 1 ? "title" : artKind == 2 ? "snap" : "box", theme.c_str(), language.c_str());
+            artKind == 1 ? "title" : artKind == 2 ? "snap" : "box", theme.c_str(), language.c_str(), rowView ? "horizontal" : "vertical");
     for (auto& s : systems) {
         fprintf(f, "[%s]\n", s.id.c_str());
         fprintf(f, "name=%s\nshort=%s\ncolor=%06X\n", s.name.c_str(), s.shortName.c_str(), (unsigned)s.color);

@@ -52,6 +52,7 @@ struct Config {
     bool autoScrape = true;
     int artKind = 0;  // 0 box art, 1 title screen, 2 screenshot
     bool resume = false;
+    bool rowView = true;  // system lists run across the screen, not down
     std::string language = "en";  // en sr ru it fr es
     std::string theme = "system";  // system | light | dark
     std::vector<System> systems;

@@ -90,6 +90,66 @@ static void setColor(uint32_t c, uint8_t a = 255) {
     SDL_SetRenderDrawColor(R, c >> 16, (c >> 8) & 0xFF, c & 0xFF, a);
 }
 
+static std::string romfsPath(const char* name);
+
+// the system font lacks some letters (Serbian љ): those come from Montserrat
+static TTF_Font* fallbackFont(int font) {
+    static TTF_Font* fb[F_COUNT];
+    static bool tried[F_COUNT];
+    if (!tried[font]) {
+        tried[font] = true;
+        fb[font] = TTF_OpenFont(romfsPath("fonts/Montserrat-SemiBold.otf").c_str(), fontSizes[font]);
+        if (fb[font] && fontBold[font]) TTF_SetFontStyle(fb[font], TTF_STYLE_BOLD);
+    }
+    return fb[font];
+}
+
+// pieces of s, each drawn by one font
+struct Run { std::string s; TTF_Font* f; };
+static std::vector<Run> textRuns(const std::string& s, int font) {
+    std::vector<Run> runs;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = s[i];
+        size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (i + n > s.size()) n = s.size() - i;
+        uint32_t cp = n == 1 ? c : n == 2 ? (c & 0x1F) : n == 3 ? (c & 0x0F) : (c & 0x07);
+        for (size_t k = 1; k < n; k++) cp = (cp << 6) | (s[i + k] & 0x3F);
+        TTF_Font* f = fonts[font];
+        if (cp > 0x7F && !TTF_GlyphIsProvided32(f, cp) && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp))
+            f = fallbackFont(font);
+        if (runs.empty() || runs.back().f != f) runs.push_back({"", f});
+        runs.back().s.append(s, i, n);
+        i += n;
+    }
+    return runs;
+}
+
+static SDL_Surface* renderRuns(const std::string& s, int font, SDL_Color col) {
+    auto runs = textRuns(s, font);
+    if (runs.size() == 1 && runs[0].f == fonts[font]) return TTF_RenderUTF8_Blended(fonts[font], s.c_str(), col);
+    std::vector<SDL_Surface*> parts;
+    int w = 0, h = TTF_FontHeight(fonts[font]), asc = TTF_FontAscent(fonts[font]);
+    for (auto& r : runs) {
+        SDL_Surface* p = TTF_RenderUTF8_Blended(r.f, r.s.c_str(), col);
+        parts.push_back(p);
+        if (p) w += p->w;
+    }
+    SDL_Surface* out = SDL_CreateRGBSurfaceWithFormat(0, std::max(w, 1), h, 32, SDL_PIXELFORMAT_ARGB8888);
+    int x = 0;
+    for (size_t i = 0; i < runs.size(); i++) {
+        SDL_Surface* p = parts[i];
+        if (!p) continue;
+        if (out) {
+            SDL_SetSurfaceBlendMode(p, SDL_BLENDMODE_NONE);
+            SDL_Rect d{x, asc - TTF_FontAscent(runs[i].f), p->w, p->h};
+            SDL_BlitSurface(p, nullptr, out, &d);
+        }
+        x += p->w;
+        SDL_FreeSurface(p);
+    }
+    return out;
+}
+
 static Text* text(const std::string& s, int font, uint32_t color) {
     if (s.empty()) return nullptr;
     char key[16];
@@ -98,7 +158,7 @@ static Text* text(const std::string& s, int font, uint32_t color) {
     auto it = textCache.find(k);
     if (it != textCache.end()) { it->second.lastUse = frameNo; return &it->second; }
 
-    SDL_Surface* surf = TTF_RenderUTF8_Blended(fonts[font], s.c_str(), rgb(color));
+    SDL_Surface* surf = renderRuns(s, font, rgb(color));
     if (!surf) return nullptr;
     Text t;
     t.tex = SDL_CreateTextureFromSurface(R, surf);
@@ -119,7 +179,11 @@ static void gcText() {
 
 static int textWidth(const std::string& s, int font) {
     int w = 0;
-    if (!s.empty()) TTF_SizeUTF8(fonts[font], s.c_str(), &w, nullptr);
+    for (auto& r : textRuns(s, font)) {
+        int rw = 0;
+        TTF_SizeUTF8(r.f, r.s.c_str(), &rw, nullptr);
+        w += rw;
+    }
     return w;
 }
 
@@ -480,6 +544,8 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Full height", {"Пуна висина", "Во всю высоту", "Altezza piena", "Pleine hauteur", "Altura completa"}},
     {"Every pixel the same size, the picture may be a little smaller", {"Сви пиксели исте величине, слика може бити мало мања", "Все пиксели одного размера, картинка может быть чуть меньше", "Pixel tutti uguali, l'immagine può essere un po' più piccola", "Pixels tous égaux, l'image peut être un peu plus petite", "Píxeles iguales, la imagen puede ser algo más pequeña"}},
     {"As large as the screen allows, pixels may differ slightly", {"Највећа што екран дозвољава, пиксели могу мало да се разликују", "Максимальный размер, пиксели могут немного различаться", "La più grande possibile, i pixel possono variare un po'", "Aussi grande que possible, les pixels peuvent varier", "Lo más grande posible, los píxeles pueden variar"}},
+    {"Show FPS", {"Прикажи FPS", "Показывать FPS", "Mostra FPS", "Afficher les FPS", "Mostrar FPS"}},
+    {"Frames per second in the corner while playing", {"Број сличица у секунди у углу током игре", "Кадры в секунду в углу во время игры", "Fotogrammi al secondo nell'angolo durante il gioco", "Images par seconde dans le coin pendant le jeu", "Fotogramas por segundo en la esquina durante el juego"}},
     {"Upscaling", {"Увећање", "Масштабирование", "Upscaling", "Mise à l'échelle", "Escalado"}},
     {"Recommended", {"Препоручено", "Рекомендуется", "Consigliato", "Recommandé", "Recomendado"}},
     {"Default", {"Подразумевано", "По умолчанию", "Predefinito", "Par défaut", "Predeterminado"}},
@@ -834,7 +900,7 @@ static bool launch(const Game& g) {
 
     // our cores read this on exit and relaunch us
     if (cfg.isZetonCore(*s)) {
-        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, cfg.language.c_str()); fclose(f); }
+        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nfps=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, s->showFps ? 1 : 0, cfg.language.c_str()); fclose(f); }
     }
     std::string args = "\"" + core + "\" \"" + g.path + "\"";
     if (R_FAILED(envSetNextLoad(core.c_str(), args.c_str()))) { showToast("envSetNextLoad failed"); return false; }
@@ -2220,6 +2286,10 @@ static std::vector<SRow> settingsRows() {
         r = SRow{tr("Upscaling"), upscaleInfo(s), ROW_CHOICE};
         r.value = tr(s.upscale ? "Recommended" : "Default");
         r.act = [&s](int) { s.upscale = !s.upscale; cfg.save(); };
+        rows.push_back(r);
+        r = SRow{tr("Show FPS"), tr("Frames per second in the corner while playing"), ROW_TOGGLE};
+        r.on = s.showFps;
+        r.act = [&s](int) { s.showFps = !s.showFps; cfg.save(); };
         rows.push_back(r);
         r = SRow{tr("ROM folder"), s.romDir == cfg.romsRoot + "/" + s.id ? tr("Default: inside the ROMs folder") : tr("Custom folder"),
                  ROW_NAV};

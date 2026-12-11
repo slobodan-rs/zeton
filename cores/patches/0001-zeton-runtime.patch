@@ -243,10 +243,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..1498109
+index 0000000..b3503f4
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1207 @@
+@@ -0,0 +1,1211 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -408,6 +408,7 @@ index 0000000..1498109
 +   bool integer;
 +   bool upscale; /* the recommended picture: sharp 2D, higher 3D resolution */
 +   bool sharp;   /* upscale on a 2D core: our shader */
++   bool fps;     /* frame counter in the corner */
 +   bool dark;
 +   bool pad_ready;
 +   bool open;
@@ -473,6 +474,8 @@ index 0000000..1498109
 +            zeton_st.integer = line[STRLEN_CONST("integer=")] == '1';
 +         else if (string_starts_with_size(line, "scale=", STRLEN_CONST("scale=")))
 +            zeton_st.upscale = line[STRLEN_CONST("scale=")] == '1';
++         else if (string_starts_with_size(line, "fps=", STRLEN_CONST("fps=")))
++            zeton_st.fps = line[STRLEN_CONST("fps=")] == '1';
 +         else if (string_starts_with_size(line, "lang=", STRLEN_CONST("lang=")))
 +         {
 +            unsigned i;
@@ -605,6 +608,7 @@ index 0000000..1498109
 +   settings->bools.savestate_auto_load             = zeton_st.resume;
 +   settings->floats.fastforward_ratio              = 2.0f;
 +   settings->bools.video_scale_integer             = zeton_st.integer;
++   settings->bools.video_fps_show                  = zeton_st.fps;
 +   /* old per-core files (often from another device) would override ours */
 +   settings->bools.auto_overrides_enable           = false;
 +   settings->bools.auto_remaps_enable              = false;

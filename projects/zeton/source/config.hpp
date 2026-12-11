@@ -42,6 +42,7 @@ struct System {
     bool enabled = true;
     bool pixelPerfect = false;  // whole-number scaling
     bool upscale = true;        // recommended picture: sharp 2D, higher 3D resolution
+    bool showFps = false;       // frame counter while playing
     std::vector<Game> games;
 };
 

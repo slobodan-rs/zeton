@@ -54,6 +54,8 @@ struct Config {
     int artKind = 0;  // 0 box art, 1 title screen, 2 screenshot
     bool resume = false;
     bool rowView = true;  // system lists run across the screen, not down
+    bool syncDirect = false;  // save sync over LDN instead of the Wi-Fi network
+    bool syncStates = false;  // save states go along
     std::string language = "en";  // en sr ru it fr es
     std::string theme = "system";  // system | light | dark
     std::vector<System> systems;

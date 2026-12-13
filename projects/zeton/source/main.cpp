@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include "config.hpp"
 #include "scraper.hpp"
+#include "sync.hpp"
 #include "version.hpp"
 #include <curl/curl.h>
 
@@ -534,6 +535,60 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Small", {"Мала", "Маленький", "Piccola", "Petite", "Pequeño"}},
     {"Medium", {"Средња", "Средний", "Media", "Moyenne", "Mediano"}},
     {"Large", {"Велика", "Большой", "Grande", "Grande", "Grande"}},
+    {"Sync saves with another Switch", {"Синхронизуј сејвове са другим Switch-ом", "Синхронизация сохранений с другим Switch", "Sincronizza i salvataggi con un altro Switch", "Synchroniser les sauvegardes avec une autre Switch", "Sincronizar partidas con otra Switch"}},
+    {"Over the same Wi-Fi, or directly without a router", {"Преко исте Wi-Fi мреже или директно, без рутера", "Через одну Wi-Fi сеть или напрямую, без роутера", "Sulla stessa rete Wi-Fi o direttamente, senza router", "Sur le même Wi-Fi ou en direct, sans routeur", "Por la misma Wi-Fi o directamente, sin router"}},
+    {"Save sync", {"Синхронизација сејвова", "Синхронизация сохранений", "Sincronizzazione salvataggi", "Synchronisation des sauvegardes", "Sincronizar partidas"}},
+    {"Connection", {"Веза", "Соединение", "Connessione", "Connexion", "Conexión"}},
+    {"Switch to Switch, no router needed", {"Од Switch-а до Switch-а, без рутера", "От Switch к Switch, без роутера", "Da Switch a Switch, senza router", "De Switch à Switch, sans routeur", "De Switch a Switch, sin router"}},
+    {"Both consoles on the same Wi-Fi", {"Обе конзоле на истој Wi-Fi мрежи", "Обе консоли в одной сети Wi-Fi", "Entrambe le console sulla stessa rete Wi-Fi", "Les deux consoles sur le même Wi-Fi", "Ambas consolas en la misma Wi-Fi"}},
+    {"Direct", {"Директно", "Напрямую", "Diretta", "Directe", "Directa"}},
+    {"Same Wi-Fi", {"Иста Wi-Fi мрежа", "Одна сеть Wi-Fi", "Stessa rete Wi-Fi", "Même Wi-Fi", "Misma Wi-Fi"}},
+    {"Save states too", {"И сачувана стања", "И сохранённые состояния", "Anche gli stati salvati", "Aussi les états sauvegardés", "También los estados guardados"}},
+    {"Besides the games' own saves; they take longer", {"Поред сејвова игара; трају дуже", "Вместе с сохранениями игр; это дольше", "Oltre ai salvataggi dei giochi; richiede più tempo", "En plus des sauvegardes des jeux ; plus long", "Además de las partidas de los juegos; tarda más"}},
+    {"Wait for the other Switch", {"Чекај други Switch", "Ждать другой Switch", "Attendi l'altro Switch", "Attendre l'autre Switch", "Esperar a la otra Switch"}},
+    {"First on one console", {"Прво на једној конзоли", "Сначала на одной консоли", "Prima su una console", "D'abord sur une console", "Primero en una consola"}},
+    {"Wait", {"Чекај", "Ждать", "Attendi", "Attendre", "Esperar"}},
+    {"Find the other Switch", {"Пронађи други Switch", "Найти другой Switch", "Trova l'altro Switch", "Trouver l'autre Switch", "Buscar la otra Switch"}},
+    {"Then on the other one", {"Затим на другој", "Затем на другой", "Poi sull'altra", "Puis sur l'autre", "Después en la otra"}},
+    {"Switch 1 then chooses Find", {"Switch 1 затим бира Пронађи", "Затем Switch 1 выбирает «Найти»", "Poi Switch 1 sceglie Trova", "Puis la Switch 1 choisit Trouver", "Después Switch 1 elige Buscar"}},
+    {"Switch 2 has to be waiting already", {"Switch 2 већ мора да чека", "Switch 2 уже должен ждать", "Switch 2 deve essere già in attesa", "La Switch 2 doit déjà attendre", "Switch 2 ya debe estar esperando"}},
+    {"Find", {"Пронађи", "Найти", "Trova", "Trouver", "Buscar"}},
+    {"The saves it replaces are kept in /config/zeton/sync-backup", {"Замењени сејвови се чувају у /config/zeton/sync-backup", "Заменённые сохранения хранятся в /config/zeton/sync-backup", "I salvataggi sostituiti restano in /config/zeton/sync-backup", "Les sauvegardes remplacées sont gardées dans /config/zeton/sync-backup", "Las partidas reemplazadas se guardan en /config/zeton/sync-backup"}},
+    {"Switch 2 waits, Switch 1 finds", {"Switch 2 чека, Switch 1 проналази", "Switch 2 ждёт, Switch 1 ищет", "Switch 2 attende, Switch 1 cerca", "La Switch 2 attend, la Switch 1 cherche", "Switch 2 espera, Switch 1 busca"}},
+    {"On Switch 1 open Жeton from the album, not through a game, or it can't connect", {"На Switch 1 отвори Жeton из албума, не преко игре, иначе не може да се повеже", "На Switch 1 открой Жeton из альбома, а не через игру, иначе он не подключится", "Su Switch 1 apri Жeton dall'album, non tramite un gioco, o non si collega", "Sur la Switch 1, ouvre Жeton depuis l'album, pas via un jeu, sinon il ne se connecte pas", "En Switch 1 abre Жeton desde el álbum, no a través de un juego, o no se conectará"}},
+    {"Both have to be on the same Wi-Fi network", {"Обе морају бити на истој Wi-Fi мрежи", "Обе должны быть в одной сети Wi-Fi", "Devono essere sulla stessa rete Wi-Fi", "Les deux doivent être sur le même Wi-Fi", "Ambas deben estar en la misma Wi-Fi"}},
+    {"Shared with RetroArch", {"Заједничко са RetroArch-ом", "Общие с RetroArch", "Condivisi con RetroArch", "Partagées avec RetroArch", "Compartidas con RetroArch"}},
+    {"Saves from RetroArch on the same console are synced too", {"Сејвови из RetroArch-а на истој конзоли се такође синхронизују", "Сохранения RetroArch на этой консоли тоже синхронизируются", "Anche i salvataggi di RetroArch sulla stessa console vengono sincronizzati", "Les sauvegardes de RetroArch sur la même console sont aussi synchronisées", "Las partidas de RetroArch en la misma consola también se sincronizan"}},
+    {"Not connected to Wi-Fi", {"Ниси повезан на Wi-Fi", "Нет подключения к Wi-Fi", "Non connesso al Wi-Fi", "Pas connecté au Wi-Fi", "Sin conexión Wi-Fi"}},
+    {"The direct connection did not work", {"Директна веза није успела", "Прямое соединение не удалось", "La connessione diretta non ha funzionato", "La connexion directe n'a pas marché", "La conexión directa no funcionó"}},
+    {"On Switch 1 open Жeton from the album, not through a game", {"На Switch 1 отвори Жeton из албума, не преко игре", "На Switch 1 открой Жeton из альбома, а не через игру", "Su Switch 1 apri Жeton dall'album, non tramite un gioco", "Sur la Switch 1, ouvre Жeton depuis l'album, pas via un jeu", "En Switch 1 abre Жeton desde el álbum, no a través de un juego"}},
+    {"The other Switch was not found. Choose Wait on it first", {"Други Switch није пронађен. Прво на њему изабери Чекај", "Другой Switch не найден. Сначала выбери на нём «Ждать»", "L'altro Switch non è stato trovato. Prima scegli Attendi su di esso", "L'autre Switch est introuvable. Choisis d'abord Attendre dessus", "No se encontró la otra Switch. Elige primero Esperar en ella"}},
+    {"The connection was lost", {"Веза је прекинута", "Соединение потеряно", "Connessione persa", "La connexion a été perdue", "Se perdió la conexión"}},
+    {"The other Switch needs the same Жeton version", {"Други Switch мора имати исту верзију Жeton-а", "На другом Switch нужна та же версия Жeton", "L'altro Switch deve avere la stessa versione di Жeton", "L'autre Switch doit avoir la même version de Жeton", "La otra Switch necesita la misma versión de Жeton"}},
+    {"Could not write the save files", {"Сејвови нису могли да се упишу", "Не удалось записать сохранения", "Impossibile scrivere i salvataggi", "Impossible d'écrire les sauvegardes", "No se pudieron escribir las partidas"}},
+    {"Sync canceled", {"Синхронизација отказана", "Синхронизация отменена", "Sincronizzazione annullata", "Synchronisation annulée", "Sincronización cancelada"}},
+    {"The direct connection works only on the console", {"Директна веза ради само на конзоли", "Прямое соединение работает только на консоли", "La connessione diretta funziona solo sulla console", "La connexion directe ne marche que sur la console", "La conexión directa solo funciona en la consola"}},
+    {"the other Switch", {"други Switch", "другой Switch", "l'altro Switch", "l'autre Switch", "la otra Switch"}},
+    {"Waiting for the other Switch", {"Чекам други Switch", "Ждём другой Switch", "In attesa dell'altro Switch", "En attente de l'autre Switch", "Esperando a la otra Switch"}},
+    {"The direct connection is open", {"Директна веза је отворена", "Прямое соединение открыто", "La connessione diretta è aperta", "La connexion directe est ouverte", "La conexión directa está abierta"}},
+    {"On the other Switch choose Find", {"На другом Switch-у изабери Пронађи", "На другом Switch выбери «Найти»", "Sull'altro Switch scegli Trova", "Sur l'autre Switch, choisis Trouver", "En la otra Switch elige Buscar"}},
+    {"Looking for the other Switch", {"Тражим други Switch", "Ищем другой Switch", "Cerco l'altro Switch", "Recherche de l'autre Switch", "Buscando la otra Switch"}},
+    {"It has to be waiting already", {"Он већ мора да чека", "Он уже должен ждать", "Deve essere già in attesa", "Elle doit déjà attendre", "Ya debe estar esperando"}},
+    {"Connecting to %s", {"Повезујем се са %s", "Подключение к %s", "Connessione a %s", "Connexion à %s", "Conectando con %s"}},
+    {"Connected to %s", {"Повезан са %s", "Подключено к %s", "Connesso a %s", "Connecté à %s", "Conectado con %s"}},
+    {"The other Switch is comparing the saves", {"Други Switch упоређује сејвове", "Другой Switch сравнивает сохранения", "L'altro Switch sta confrontando i salvataggi", "L'autre Switch compare les sauvegardes", "La otra Switch está comparando las partidas"}},
+    {"Ready to sync with %s", {"Спремно за синхронизацију са %s", "Готово к синхронизации с %s", "Pronto a sincronizzare con %s", "Prêt à synchroniser avec %s", "Listo para sincronizar con %s"}},
+    {"The saves are already the same", {"Сејвови су већ исти", "Сохранения уже одинаковые", "I salvataggi sono già uguali", "Les sauvegardes sont déjà identiques", "Las partidas ya son iguales"}},
+    {"Receive: %s", {"Примам: %s", "Получить: %s", "Da ricevere: %s", "À recevoir : %s", "Recibir: %s"}},
+    {"Send: %s", {"Шаљем: %s", "Отправить: %s", "Da inviare: %s", "À envoyer : %s", "Enviar: %s"}},
+    {"Changed on both, the newer one wins: %s", {"Мењано на обе, новији побеђује: %s", "Изменены на обеих, побеждает новое: %s", "Modificati su entrambe, vince il più recente: %s", "Modifiées des deux côtés, la plus récente l'emporte : %s", "Cambiadas en ambas, gana la más reciente: %s"}},
+    {"Syncing with %s", {"Синхронизујем са %s", "Синхронизация с %s", "Sincronizzazione con %s", "Synchronisation avec %s", "Sincronizando con %s"}},
+    {"Saves synced", {"Сејвови су синхронизовани", "Сохранения синхронизированы", "Salvataggi sincronizzati", "Sauvegardes synchronisées", "Partidas sincronizadas"}},
+    {"Received: %s", {"Примљено: %s", "Получено: %s", "Ricevuti: %s", "Reçues : %s", "Recibidas: %s"}},
+    {"Sent: %s", {"Послато: %s", "Отправлено: %s", "Inviati: %s", "Envoyées : %s", "Enviadas: %s"}},
+    {"Sync did not work", {"Синхронизација није успела", "Синхронизация не удалась", "La sincronizzazione non è riuscita", "La synchronisation n'a pas marché", "La sincronización no funcionó"}},
+    {"Sync", {"Синхронизуј", "Синхронизировать", "Sincronizza", "Synchroniser", "Sincronizar"}},
+    {"OK", {"У реду", "OK", "OK", "OK", "OK"}},
     {"Cancel", {"Откажи", "Отмена", "Annulla", "Annuler", "Cancelar"}},
     {"Done", {"Готово", "Готово", "Fatto", "Terminé", "Listo"}},
     {"Move", {"Помери", "Переместить", "Sposta", "Déplacer", "Mover"}},
@@ -2117,6 +2172,8 @@ static float settingsAnim = 0;
 static int setSec = 0, setRow = 0, setScroll = 0;
 static bool setInContent = false;
 static int editSys = -1, editReturnRow = 0;
+static bool syncPage = false;  // Gameplay > save sync
+static int syncReturnRow = 0;
 
 // folder picker, target -1 = roms root
 static bool picking = false;
@@ -2213,6 +2270,14 @@ static void applyThemeSetting() {
 struct SNote { std::string title, text; };
 static std::vector<SNote> settingsNotes() {
     if (setSec != SEC_GAME || editSys >= 0) return {};
+    if (syncPage) {
+        std::vector<SNote> n;
+        if (cfg.syncDirect)
+            n.push_back({tr("Switch 2 waits, Switch 1 finds"),
+                         tr("On Switch 1 open Жeton from the album, not through a game, or it can't connect")});
+        else n.push_back({tr("Shared with RetroArch"), tr("Saves from RetroArch on the same console are synced too")});
+        return n;
+    }
     return {{tr("Press + and − together during a game"), tr("Opens a menu to resume, save, load, restart or exit the game")},
             {tr("Press − with R to save, hold − with L to load"), tr("Uses the slot chosen in the in-game menu")},
             {tr("Press − with ZL or ZR for 2× speed"), tr("Press again to go back to normal speed")},
@@ -2253,6 +2318,39 @@ static std::vector<SRow> settingsRows() {
             rows.push_back(r);
         }
         if (pickDirs.empty()) rows.push_back(SRow{tr("No folders here"), "", ROW_INFO});
+        return rows;
+    }
+    if (setSec == SEC_GAME && syncPage) {
+        SRow r{tr("Connection"), tr(cfg.syncDirect ? "Switch to Switch, no router needed" : "Both consoles on the same Wi-Fi"),
+               ROW_CHOICE};
+        r.value = tr(cfg.syncDirect ? "Direct" : "Same Wi-Fi");
+        r.act = [](int) { cfg.syncDirect = !cfg.syncDirect; cfg.save(); };
+        rows.push_back(r);
+        r = SRow{tr("Save states too"), tr("Besides the games' own saves; they take longer"), ROW_TOGGLE};
+        r.on = cfg.syncStates;
+        r.act = [](int) { cfg.syncStates = !cfg.syncStates; cfg.save(); };
+        rows.push_back(r);
+        // direct works only with Switch 2 waiting and Switch 1 finding
+#ifdef ZETON_SWITCH2
+        const bool showWait = true, showFind = !cfg.syncDirect;
+        const char* waitSub = cfg.syncDirect ? "Switch 1 then chooses Find" : "First on one console";
+#else
+        const bool showWait = !cfg.syncDirect, showFind = true;
+        const char* waitSub = "First on one console";
+#endif
+        const char* findSub = cfg.syncDirect ? "Switch 2 has to be waiting already" : "Then on the other one";
+        if (showWait) {
+            r = SRow{tr("Wait for the other Switch"), tr(waitSub), ROW_ACTION};
+            r.value = tr("Wait");
+            r.act = [](int dir) { if (!dir) savesync::host(cfg.syncDirect, cfg.syncStates); };
+            rows.push_back(r);
+        }
+        if (showFind) {
+            r = SRow{tr("Find the other Switch"), tr(findSub), ROW_ACTION};
+            r.value = tr("Find");
+            r.act = [](int dir) { if (!dir) savesync::find(cfg.syncDirect, cfg.syncStates); };
+            rows.push_back(r);
+        }
         return rows;
     }
     if (setSec == SEC_PLATFORMS && editSys >= 0) {
@@ -2397,6 +2495,9 @@ static std::vector<SRow> settingsRows() {
         r.on = cfg.resume;
         r.act = [](int) { cfg.resume = !cfg.resume; cfg.save(); };
         rows.push_back(r);
+        r = SRow{tr("Sync saves with another Switch"), tr("Over the same Wi-Fi, or directly without a router"), ROW_NAV};
+        r.act = [](int) { syncPage = true; syncReturnRow = setRow; setRow = 0; setScroll = 0; };
+        rows.push_back(r);
         break;
     }
     case SEC_LOOK: {
@@ -2491,7 +2592,8 @@ static void drawSettings() {
         System& s = cfg.systems[editSys];
         fillCircle(cx + 9, cy + 20, 9, s.color);
         drawText(s.name, cx + 28, cy, F_L, col::ink, 0, cw - 28);
-    } else drawText(tr(secNames[setSec]), cx, cy, F_L, col::ink);
+    } else if (setSec == SEC_GAME && syncPage) drawText(tr("Save sync"), cx, cy, F_L, col::ink);
+    else drawText(tr(secNames[setSec]), cx, cy, F_L, col::ink);
     cy += 68;
 
     auto rows = settingsRows();
@@ -2561,7 +2663,7 @@ static void drawSettings() {
     if (!notes.empty()) {
         int shown = std::min((int)rows.size() - setScroll, vis);
         int ny = cy + shown * ROW_H + 6, nx = cx - 12, nw = cw + 16;
-        const int pad = 22, line = 66;
+        const int pad = 18, line = 60;
         int nh = pad * 2 + (int)notes.size() * line - 14;
         fillRound(nx, ny, nw, nh, 16, mix(panel, col::ink, darkTheme ? .22f : .14f));
         fillRound(nx + 2, ny + 2, nw - 4, nh - 4, 14, mix(panel, col::ink, darkTheme ? .05f : .025f));
@@ -2572,7 +2674,7 @@ static void drawSettings() {
             int y = ny + pad + (int)i * line;
             if (i) fillRect(tx, y - 12, tw, 1, col::ink3, 60);
             drawText(notes[i].title, tx, y + 13 - capMidOf(F_RT), F_RT, col::ink, 0, tw);
-            drawText(notes[i].text, tx, y + 38 - capMidOf(F_RS), F_RS, col::ink2, 0, tw);
+            drawText(notes[i].text, tx, y + 36 - capMidOf(F_RS), F_RS, col::ink2, 0, tw);
         }
     }
     if ((int)rows.size() > vis) {
@@ -2585,7 +2687,7 @@ static void drawSettings() {
 
 static void drawSettingsHints() {
     const int cy = H - 42;
-    bool back = setInContent || editSys >= 0 || picking;
+    bool back = setInContent || editSys >= 0 || picking || syncPage;
     int x = 52;
     x += drawHint(x, cy, "B", back ? "Back" : "Close");
     if (setInContent || firstSelectable(settingsRows()) >= 0) {
@@ -2601,12 +2703,13 @@ static bool settingsInput(uint64_t down, int move) {
     if (down & HidNpadButton_B) {
         if (picking) pickerClose();
         else if (editSys >= 0) { editSys = -1; setRow = editReturnRow; }
+        else if (syncPage) { syncPage = false; setRow = syncReturnRow; setScroll = 0; }
         else if (setInContent) setInContent = false;
         else settingsOpen = false;
         return true;
     }
     if (!setInContent) {
-        if (move) { setSec = (setSec + move + SEC_COUNT) % SEC_COUNT; setRow = 0; setScroll = 0; editSys = -1; picking = false; }
+        if (move) { setSec = (setSec + move + SEC_COUNT) % SEC_COUNT; setRow = 0; setScroll = 0; editSys = -1; picking = false; syncPage = false; }
         if ((down & (HidNpadButton_A | HidNpadButton_AnyRight)) && firstSelectable(rows) >= 0) {
             setInContent = true;
             setRow = firstSelectable(rows);
@@ -2623,9 +2726,121 @@ static bool settingsInput(uint64_t down, int move) {
         if (r.kind == ROW_CHOICE && r.act) r.act(-1);
         else if (picking) { if (pickPath != "sdmc:/") pickerOpen(parentDir(pickPath)); }
         else if (editSys >= 0) { editSys = -1; setRow = editReturnRow; }
+        else if (syncPage) { syncPage = false; setRow = syncReturnRow; setScroll = 0; }
         else setInContent = false;
     }
     return true;
+}
+
+// ---- save sync, over everything while it runs ----
+
+static std::string syncError(const savesync::Status& s) {
+    using namespace savesync;
+    char code[32];
+    snprintf(code, sizeof code, " (%04d-%04d)", 2000 + (int)(s.rc & 0x1FF), (int)((s.rc >> 9) & 0x1FFF));
+    switch (s.error) {
+        case E_NO_WIFI: return tr("Not connected to Wi-Fi");
+        case E_LDN: return tr("The direct connection did not work") + std::string(code);
+        case E_LDN_TITLE: return tr("On Switch 1 open Жeton from the album, not through a game");
+        case E_NOT_FOUND: return tr("The other Switch was not found. Choose Wait on it first");
+        case E_LOST: return tr("The connection was lost");
+        case E_VERSION: return tr("The other Switch needs the same Жeton version");
+        case E_FILES: return tr("Could not write the save files");
+        case E_CANCELED: return tr("Sync canceled");
+        case E_NOT_HERE: return tr("The direct connection works only on the console");
+        default: return "";
+    }
+}
+
+static void drawSync() {
+    using namespace savesync;
+    Status s = status();
+    if (s.phase == IDLE) return;
+    fillRect(0, 0, W, H, 0x000000, 170);
+    const int cw = 980, ch = 470, x = (W - cw) / 2, y = (H - ch) / 2;
+    uint32_t panel = darkTheme ? 0x3A3A3A : 0xFFFFFF;
+    uint32_t hi = mix(panel, col::ink, darkTheme ? .12f : .06f);
+    dropShadow(x, y, cw, ch, 26, 24, 120, 8);
+    fillRound(x, y, cw, ch, 26, panel);
+    int tx = x + 56, tw = cw - 112, ty = y + 52;
+    std::string peer = s.peer.empty() ? tr("the other Switch") : s.peer;
+    std::string title, lines[4];
+    const char* dots[] = {"", ".", "..", "..."};
+    std::string anim = dots[(SDL_GetTicks() / 400) % 4];
+    bool canGo = false, ended = false, bar = false;
+    switch (s.phase) {
+        case WAITING:
+            title = tr("Waiting for the other Switch") + anim;
+            lines[0] = tr(cfg.syncDirect ? "The direct connection is open" : "Both have to be on the same Wi-Fi network");
+            lines[1] = tr("On the other Switch choose Find");
+            break;
+        case SEARCHING:
+            title = tr("Looking for the other Switch") + anim;
+            lines[0] = tr("It has to be waiting already");
+            break;
+        case CONNECTING: title = trf("Connecting to %s", peer) + anim; break;
+        case PLANNED:
+            if (!s.finder) {
+                title = trf("Connected to %s", peer);
+                lines[0] = tr("The other Switch is comparing the saves") + anim;
+                break;
+            }
+            title = trf("Ready to sync with %s", peer);
+            canGo = true;
+            if (s.get + s.put == 0) lines[0] = tr("The saves are already the same");
+            else {
+                lines[0] = trf("Receive: %s", std::to_string(s.get));
+                lines[1] = trf("Send: %s", std::to_string(s.put));
+                if (s.conflicts) lines[2] = trf("Changed on both, the newer one wins: %s", std::to_string(s.conflicts));
+                lines[3] = tr("The saves it replaces are kept in /config/zeton/sync-backup");
+            }
+            break;
+        case WORKING:
+            title = trf("Syncing with %s", peer);
+            lines[0] = s.file.substr(s.file.find_last_of('/') + 1);
+            bar = true;
+            break;
+        case DONE:
+            title = tr("Saves synced");
+            lines[0] = trf("Received: %s", std::to_string(s.get));
+            lines[1] = trf("Sent: %s", std::to_string(s.put));
+            ended = true;
+            break;
+        case FAILED:
+            title = tr(s.error == E_CANCELED ? "Sync canceled" : "Sync did not work");
+            if (s.error != E_CANCELED) lines[0] = syncError(s);
+            ended = true;
+            break;
+        default: break;
+    }
+    drawText(title, tx, ty, F_L, col::ink, 0, tw);
+    ty += 84;
+    for (auto& l : lines)
+        if (!l.empty()) { drawText(l, tx, ty, F_M, col::ink2, 0, tw); ty += 48; }
+    if (bar) {
+        int by = y + ch - 150;
+        float f = s.total ? (float)s.done / s.total : 0;
+        fillRound(tx, by, tw, 14, 7, hi);
+        if (f > 0) fillRound(tx, by, std::max(14, (int)(tw * f)), 14, 7, col::sel);
+        drawText(std::to_string(s.done) + " / " + std::to_string(s.total), tx + tw, by + 34, F_S, col::ink2, 2);
+    }
+    int hy = y + ch - 50;
+    if (ended) drawHint(x + cw - 56 - hintWidth("OK") + 28, hy, "A", "OK");
+    else {
+        drawHint(tx, hy, "B", "Cancel");
+        if (canGo) drawHint(x + cw - 56 - hintWidth(s.get + s.put ? "Sync" : "OK") + 28, hy, "A", s.get + s.put ? "Sync" : "OK");
+    }
+}
+
+static void syncInput(uint64_t down) {
+    using namespace savesync;
+    Status s = status();
+    if (s.phase == DONE || s.phase == FAILED) {
+        if (down & (HidNpadButton_A | HidNpadButton_B)) close();
+        return;
+    }
+    if (down & HidNpadButton_B) { cancel(); close(); showToast(tr("Sync canceled")); }
+    else if ((down & HidNpadButton_A) && s.phase == PLANNED && s.finder) confirm();
 }
 
 static void drawFrame() {
@@ -2654,11 +2869,12 @@ static void drawFrame() {
             drawDetail(t);
         }
         drawTopBar(&t);
-        if (settingsAnim < .5f) drawBottomBar();
+        if (settingsAnim < .5f && savesync::status().phase == savesync::IDLE) drawBottomBar();
     }
     settingsAnim += ((settingsOpen ? 1.f : 0.f) - settingsAnim) * std::min(1.f, dt * 14);
     drawSettings();
     if (settingsAnim >= .5f) drawSettingsHints();
+    drawSync();
     drawToast();
 #ifdef ZETON_PC
     if (const char* eh = getenv("ZETON_EXIT_HOLD")) { exitHoldPreview = (float)atof(eh); showToast(tr("Hold B to exit")); }
@@ -2888,7 +3104,7 @@ int main(int argc, char** argv) {
     startScraper();
 
 #ifdef ZETON_PC
-    // ZETON_SETTINGS=<section>[r<row>|e<sys>|p] for screenshots
+    // ZETON_SETTINGS=<section>[r<row>|e<sys>|p|s] for screenshots
     if (const char* st = getenv("ZETON_SETTINGS")) {
         settingsOpen = true;
         settingsAnim = 1;
@@ -2896,6 +3112,12 @@ int main(int argc, char** argv) {
         if (const char* e = strchr(st, 'e')) { setInContent = true; editSys = atoi(e + 1); setRow = 1; }
         if (const char* r = strchr(st, 'r')) { setInContent = true; setRow = atoi(r + 1); }
         if (strchr(st, 'p')) { setInContent = true; pickerStart(-1, "sdmc:/"); }
+        if (strchr(st, 's')) syncPage = true;
+    }
+    // ZETON_SYNC=wait|find: start a save sync (find goes ahead on its own)
+    if (const char* sy = getenv("ZETON_SYNC")) {
+        if (!strcmp(sy, "wait")) savesync::host(false, cfg.syncStates);
+        else savesync::find(false, cfg.syncStates);
     }
     // ZETON_ARRANGE=1: the arrange menu open on Favorites
     if (getenv("ZETON_ARRANGE") && onBoard()) { ensureBoard(tabs[tabIdx]); editStart(tabs[tabIdx]); }
@@ -2925,7 +3147,22 @@ int main(int argc, char** argv) {
             if (now - hHeldSince > 350 && now - hLastRepeat > 90) { hLastRepeat = now; hmove = (held & LEFT) ? -1 : 1; }
         }
 
-        if (settingsOpen) {
+#ifdef ZETON_PC
+        if (getenv("ZETON_SYNC") && savesync::status().phase == savesync::PLANNED && savesync::status().finder) {
+            static bool once = false;
+            if (!once) { once = true; printf("[sync] plan get=%d put=%d conflicts=%d same=%d\n", savesync::status().get,
+                                             savesync::status().put, savesync::status().conflicts, savesync::status().same); }
+            savesync::confirm();
+        }
+        if (getenv("ZETON_SYNC")) {
+            static int last = -1;
+            auto ss = savesync::status();
+            if (ss.phase != last) { last = ss.phase; printf("[sync] phase %d err %d peer %s get %d put %d\n", ss.phase, ss.error, ss.peer.c_str(), ss.get, ss.put); fflush(stdout); }
+        }
+#endif
+        if (savesync::status().phase != savesync::IDLE) {
+            syncInput(down);
+        } else if (settingsOpen) {
             if (!settingsInput(down, move)) running = false;
         } else if (boardEdit) {
             Tab& t = tabs[tabIdx];
@@ -2972,6 +3209,7 @@ int main(int argc, char** argv) {
             setInContent = false;
             editSys = -1;
             picking = false;
+            syncPage = false;
             setRow = setScroll = 0;
         }
 
@@ -3050,6 +3288,7 @@ int main(int argc, char** argv) {
     }
 
     scraper::stop();
+    savesync::cancel();
     curl_global_cleanup();
     for (auto& kv : arts) {
         if (kv.second.card) SDL_DestroyTexture(kv.second.card);

@@ -116,7 +116,7 @@ index e37785f..74207b3 100644
     nifmExit();
  #endif
 diff --git a/gfx/gfx_widgets.c b/gfx/gfx_widgets.c
-index dca99dc..43a63af 100644
+index dca99dc..58d163c 100644
 --- a/gfx/gfx_widgets.c
 +++ b/gfx/gfx_widgets.c
 @@ -32,6 +32,9 @@
@@ -152,6 +152,66 @@ index dca99dc..43a63af 100644
     /* A plain message touches only the pending ring and the widget it
      * allocates, which the consumer measures */
     if (!task)
+@@ -2296,6 +2308,15 @@ static void gfx_widgets_frame_state(void *data)
+       int         txt_width;
+       int         total_width;
+       int         status_txt_x;
++      float       ps  = 1.0f;
++      int         pad, ph;
++#ifdef HAVE_ZETON
++      /* the FPS counter: half size, it sits over the game */
++      if (zeton_quiet())
++         ps = 0.5f;
++#endif
++      pad = (int)(p_dispwidget->simple_widget_padding * ps);
++      ph  = (int)(p_dispwidget->simple_widget_height * ps);
+ 
+       if (*p_dispwidget->gfx_widgets_status_text == '\0')
+       {
+@@ -2314,12 +2335,10 @@ static void gfx_widgets_frame_state(void *data)
+ 
+       txt_width    = font_driver_get_message_width(
+             p_dispwidget->gfx_widget_fonts.regular.font,
+-            txt, txt_len, 1.0f);
+-      total_width  = txt_width
+-         + p_dispwidget->simple_widget_padding * 2;
++            txt, txt_len, ps);
++      total_width  = txt_width + pad * 2;
+ 
+-      status_txt_x = top_right_x_advance
+-         - p_dispwidget->simple_widget_padding - txt_width;
++      status_txt_x = top_right_x_advance - pad - txt_width;
+       /* Ensure that left hand side of text does
+        * not bleed off the edge of the screen */
+       if (status_txt_x < 0)
+@@ -2333,21 +2352,22 @@ static void gfx_widgets_frame_state(void *data)
+             video_info->dims,
+             top_right_x_advance - total_width,
+             0,
+-            VIDEO_SCALE_PACK(total_width, p_dispwidget->simple_widget_height),
++            VIDEO_SCALE_PACK(total_width, ph),
+             video_info->dims,
+             p_dispwidget->backdrop_orig,
+             NULL
+             );
+ 
+-      gfx_widgets_draw_text(&p_dispwidget->gfx_widget_fonts.regular,
++      gfx_display_draw_text(p_dispwidget->gfx_widget_fonts.regular.font,
+             txt,
+             status_txt_x,
+-            p_dispwidget->simple_widget_height / 2.0f
+-            + p_dispwidget->gfx_widget_fonts.regular.line_centre_offset,
++            ph / 2.0f
++            + p_dispwidget->gfx_widget_fonts.regular.line_centre_offset * ps,
+             video_info->dims,
+             TEXT_COLOR_INFO,
+             TEXT_ALIGN_LEFT,
+-            true);
++            ps, false, 0.0f, true);
++      p_dispwidget->gfx_widget_fonts.regular.usage_count++;
+    }
+ 
+    /* Indicators */
 diff --git a/gfx/gfx_widgets.h b/gfx/gfx_widgets.h
 index 77b90f3..2f694d4 100644
 --- a/gfx/gfx_widgets.h
@@ -243,10 +303,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..b3503f4
+index 0000000..de7e50a
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1211 @@
+@@ -0,0 +1,1218 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -1211,8 +1271,15 @@ index 0000000..b3503f4
 +
 +   /* the widget font follows RetroArch's scaling; the pill keeps its own size */
 +   k   = font->line_height > 0.0f ? 23.0f * s / font->line_height : 1.0f;
++#ifdef __SWITCH2__
++   /* a little past the font's own size, to be read from the handheld's distance */
++   k  *= 1.2f;
++   if (k > 1.25f)
++      k = 1.25f;
++#else
 +   if (k > 1.0f)
 +      k = 1.0f;
++#endif
 +   pad = 28.0f * s;
 +   ph  = 50.0f * s;
 +   tw  = font_driver_get_message_width(font->font, txt, strlen(txt), k);

@@ -72,10 +72,10 @@ enum { F_S = 0, F_M, F_L, F_XL, F_TITLE, F_RT, F_RS, F_COUNT };  // RT/RS: setti
 static TTF_Font* fonts[F_COUNT];
 #ifdef ZETON_SWITCH2
 // the larger panel: smaller game title, bigger tabs and a clock that sits with the icons
-static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 34, 18, 15};
+static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 32, 18, 15};
 static const int F_TAB = F_M, F_CLOCK = F_M, TAB_H = 42, TAB_PAD = 22;
 #else
-static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 42, 18, 15};
+static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 40, 18, 15};
 static const int F_TAB = F_S, F_CLOCK = F_L, TAB_H = 36, TAB_PAD = 18;
 #endif
 static const bool fontBold[F_COUNT] = {false, false, true, true, true, false, false};

@@ -303,10 +303,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..de7e50a
+index 0000000..554fe19
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1218 @@
+@@ -0,0 +1,1221 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -728,6 +728,8 @@ index 0000000..de7e50a
 +#ifdef __SWITCH2__
 +   if (string_is_equal(key, "mupen64plus-MultiSampling"))
 +      return "4";
++   if (string_is_equal(key, "mupen64plus-parallel-rdp-upscaling"))
++      return "2x";
 +#endif
 +   if (string_is_equal(key, "pcsx_rearmed_neon_enhancement_enable"))
 +      return "enabled";
@@ -738,9 +740,10 @@ index 0000000..de7e50a
 +{
 +   static const char *const native[][2] = {
 +#ifdef __SWITCH2__
-+      /* GLideN64 on GLES 3 for now: parallel-RDP is slow here */
-+      { "mupen64plus-rdp-plugin",               "gliden64" },
-+      { "mupen64plus-rsp-plugin",               "hle"      },
++      /* parallel-RDP on Vulkan; cxd4, as parallel-RSP's JIT needs RWX */
++      { "mupen64plus-rdp-plugin",               "parallel" },
++      { "mupen64plus-rsp-plugin",               "cxd4"     },
++      { "mupen64plus-parallel-rdp-upscaling",   "1x"       },
 +#endif
 +      { "mupen64plus-43screensize",             "640x480"  },
 +      { "mupen64plus-MultiSampling",            "0"        },

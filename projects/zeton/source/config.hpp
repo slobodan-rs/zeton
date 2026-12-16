@@ -54,6 +54,7 @@ struct Config {
     int artKind = 0;  // 0 box art, 1 title screen, 2 screenshot
     bool resume = false;
     bool rowView = true;  // system lists run across the screen, not down
+    int joycon = 0;           // detached Joy-Con: 0 auto, 1 one player, 2 two players
     bool syncDirect = false;  // save sync over LDN instead of the Wi-Fi network
     bool syncStates = false;  // save states go along
     std::string language = "en";  // en sr ru it fr es

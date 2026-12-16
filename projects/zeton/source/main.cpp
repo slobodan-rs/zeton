@@ -116,7 +116,12 @@ static std::vector<Run> textRuns(const std::string& s, int font) {
         uint32_t cp = n == 1 ? c : n == 2 ? (c & 0x1F) : n == 3 ? (c & 0x0F) : (c & 0x07);
         for (size_t k = 1; k < n; k++) cp = (cp << 6) | (s[i + k] & 0x3F);
         TTF_Font* f = fonts[font];
-        if (cp > 0x7F && !TTF_GlyphIsProvided32(f, cp) && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp))
+#ifdef ZETON_SWITCH2
+        const bool bad = cp == 0x0409 || cp == 0x0459;  // Switch 2's љ is drawn broken
+#else
+        const bool bad = false;
+#endif
+        if (cp > 0x7F && (bad || !TTF_GlyphIsProvided32(f, cp)) && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp))
             f = fallbackFont(font);
         if (runs.empty() || runs.back().f != f) runs.push_back({"", f});
         runs.back().s.append(s, i, n);
@@ -614,14 +619,19 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Vertical", {"Вертикално", "Вертикально", "Verticale", "Verticale", "Vertical"}},
     {"Games run across the screen", {"Игре иду преко екрана", "Игры идут по горизонтали", "I giochi scorrono in orizzontale", "Les jeux défilent horizontalement", "Los juegos van en horizontal"}},
     {"Games run down the screen", {"Игре иду низ екран", "Игры идут по вертикали", "I giochi scorrono in verticale", "Les jeux défilent verticalement", "Los juegos van en vertical"}},
+    {"Opens the game menu. On a lone Joy-Con hold + or −", {"Отвара мени игре. На једном Joy-Con-у држи + или −", "Открывает меню игры. На одном Joy-Con удерживайте + или −", "Apre il menu del gioco. Con un solo Joy-Con tieni premuto + o −", "Ouvre le menu du jeu. Sur un seul Joy-Con, maintenez + ou −", "Abre el menú del juego. Con un solo Joy-Con mantén + o −"}},
+    {"Detached Joy-Con", {"Одвојени Joy-Con", "Отсоединённые Joy-Con", "Joy-Con staccati", "Joy-Con détachés", "Joy-Con separados"}},
+    {"Automatic", {"Аутоматски", "Автоматически", "Automatico", "Automatique", "Automático"}},
+    {"One player", {"Један играч", "Один игрок", "Un giocatore", "Un joueur", "Un jugador"}},
+    {"Two players", {"Два играча", "Два игрока", "Due giocatori", "Deux joueurs", "Dos jugadores"}},
+    {"Hold one sideways and press SL + SR for two players", {"Окрени један водоравно и притисни SL + SR за два играча", "Поверните один горизонтально и нажмите SL + SR для двух игроков", "Tienine uno in orizzontale e premi SL + SR per due giocatori", "Tenez-en un à l'horizontale et appuyez sur SL + SR pour deux joueurs", "Pon uno en horizontal y pulsa SL + SR para dos jugadores"}},
+    {"Two Joy-Con always work as one controller", {"Два Joy-Con-а увек раде као један контролер", "Два Joy-Con всегда работают как один контроллер", "Due Joy-Con funzionano sempre come un controller", "Deux Joy-Con fonctionnent toujours comme une seule manette", "Dos Joy-Con siempre funcionan como un mando"}},
+    {"Each Joy-Con is a player, held sideways", {"Сваки Joy-Con је један играч, држи се водоравно", "Каждый Joy-Con — отдельный игрок, держится горизонтально", "Ogni Joy-Con è un giocatore, tenuto in orizzontale", "Chaque Joy-Con est un joueur, tenu à l'horizontale", "Cada Joy-Con es un jugador, en horizontal"}},
     {"Continue where you left off", {"Настави где си стао", "Продолжать с того же места", "Riprendi da dove avevi lasciato", "Reprendre là où vous en étiez", "Continuar donde lo dejaste"}},
     {"Saves the game when you exit and picks up from there next time", {"Игра се чува при изласку и следећи пут наставља одатле", "Игра сохраняется при выходе и продолжится с того же места", "Salva la partita quando esci e la riprende da lì la volta dopo", "Sauvegarde la partie en quittant et la reprend au même endroit", "Guarda la partida al salir y la retoma desde ahí la próxima vez"}},
     {"Press + and − together during a game", {"Притисни + и − заједно током игре", "Нажмите + и − вместе во время игры", "Premi + e − insieme durante il gioco", "Appuyez sur + et − ensemble en jeu", "Pulsa + y − a la vez durante la partida"}},
-    {"Opens a menu to resume, save, load, restart or exit the game", {"Отвара мени за наставак, чување, учитавање, рестарт или излаз", "Открывает меню: сохранение, загрузка, перезапуск и выход", "Apre un menu per riprendere, salvare, caricare, ricominciare o uscire", "Ouvre un menu pour reprendre, sauvegarder, charger, recommencer ou quitter", "Abre un menú para continuar, guardar, cargar, reiniciar o salir"}},
     {"Press − with ZL or ZR for 2× speed", {"Притисни − и ZL или ZR за двоструку брзину", "Нажмите − и ZL или ZR для ускорения в 2 раза", "Premi − e ZL o ZR per la velocità 2×", "Appuyez sur − et ZL ou ZR pour accélérer ×2", "Pulsa − y ZL o ZR para ir al doble de velocidad"}},
-    {"Press again to go back to normal speed", {"Притисни поново за нормалну брзину", "Нажмите ещё раз, чтобы вернуть обычную скорость", "Premi di nuovo per tornare alla velocità normale", "Appuyez à nouveau pour revenir à la vitesse normale", "Pulsa otra vez para volver a la velocidad normal"}},
     {"Press − with R to save, hold − with L to load", {"Притисни − и R да сачуваш, држи − и L да учиташ", "Сохраняйте с − и R, загружайте, удерживая − и L", "Premi − e R per salvare, tieni premuti − e L per caricare", "Sauvegardez avec − et R, chargez en maintenant − et L", "Pulsa − y R para guardar, mantén − y L para cargar"}},
-    {"Uses the slot chosen in the in-game menu", {"Користи слот изабран у менију игре", "Используется слот, выбранный в меню игры", "Usa lo slot scelto nel menu di gioco", "Utilise l'emplacement choisi dans le menu en jeu", "Usa la ranura elegida en el menú del juego"}},
     {"Works with Жeton cores", {"Ради са Жeton језгрима", "Работает с ядрами Жeton", "Funziona con i core Жeton", "Fonctionne avec les cœurs Жeton", "Funciona con los núcleos Жeton"}},
     {"RetroArch's own cores keep RetroArch's menu", {"RetroArch језгра задржавају RetroArch мени", "Ядра RetroArch сохраняют меню RetroArch", "I core di RetroArch mantengono il menu di RetroArch", "Les cœurs de RetroArch gardent le menu de RetroArch", "Los núcleos de RetroArch mantienen el menú de RetroArch"}},
     {"Theme", {"Тема", "Тема", "Tema", "Thème", "Tema"}},
@@ -926,10 +936,10 @@ static std::string upscaleInfo(const System& s) {
     int panel = tv ? 1080 : 720;
 #endif
     if (s.id == "n64") {
-        if (!s.upscale) return "320×240  ›  640×480";
 #ifdef ZETON_SWITCH2
-        return "320×240  ›  1440×1080, 4× MSAA";
+        return s.upscale ? "320×240  ›  1280×960" : "320×240";
 #else
+        if (!s.upscale) return "320×240  ›  640×480";
         return tv ? "320×240  ›  1440×1080" : "320×240  ›  960×720";
 #endif
     }
@@ -955,7 +965,7 @@ static bool launch(const Game& g) {
 
     // our cores read this on exit and relaunch us
     if (cfg.isZetonCore(*s)) {
-        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nfps=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, s->showFps ? 1 : 0, cfg.language.c_str()); fclose(f); }
+        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nfps=%d\njoycon=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, s->showFps ? 1 : 0, cfg.joycon, cfg.language.c_str()); fclose(f); }
     }
     std::string args = "\"" + core + "\" \"" + g.path + "\"";
     if (R_FAILED(envSetNextLoad(core.c_str(), args.c_str()))) { showToast("envSetNextLoad failed"); return false; }
@@ -2278,9 +2288,8 @@ static std::vector<SNote> settingsNotes() {
         else n.push_back({tr("Shared with RetroArch"), tr("Saves from RetroArch on the same console are synced too")});
         return n;
     }
-    return {{tr("Press + and − together during a game"), tr("Opens a menu to resume, save, load, restart or exit the game")},
-            {tr("Press − with R to save, hold − with L to load"), tr("Uses the slot chosen in the in-game menu")},
-            {tr("Press − with ZL or ZR for 2× speed"), tr("Press again to go back to normal speed")},
+    return {{tr("Press + and − together during a game"), tr("Opens the game menu. On a lone Joy-Con hold + or −")},
+            {tr("Press − with R to save, hold − with L to load"), tr("Press − with ZL or ZR for 2× speed")},
             {tr("Works with Жeton cores"), tr("RetroArch's own cores keep RetroArch's menu")}};
 }
 
@@ -2494,6 +2503,14 @@ static std::vector<SRow> settingsRows() {
         SRow r{tr("Continue where you left off"), tr("Saves the game when you exit and picks up from there next time"), ROW_TOGGLE};
         r.on = cfg.resume;
         r.act = [](int) { cfg.resume = !cfg.resume; cfg.save(); };
+        rows.push_back(r);
+        static const char* const jcName[] = {"Automatic", "One player", "Two players"};
+        static const char* const jcSub[] = {"Hold one sideways and press SL + SR for two players",
+                                            "Two Joy-Con always work as one controller",
+                                            "Each Joy-Con is a player, held sideways"};
+        r = SRow{tr("Detached Joy-Con"), tr(jcSub[cfg.joycon]), ROW_CHOICE};
+        r.value = tr(jcName[cfg.joycon]);
+        r.act = [](int dir) { cfg.joycon = (cfg.joycon + (dir < 0 ? 2 : 1)) % 3; cfg.save(); };
         rows.push_back(r);
         r = SRow{tr("Sync saves with another Switch"), tr("Over the same Wi-Fi, or directly without a router"), ROW_NAV};
         r.act = [](int) { syncPage = true; syncReturnRow = setRow; setRow = 0; setScroll = 0; };
@@ -3021,6 +3038,11 @@ int main(int argc, char** argv) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+#ifndef ZETON_PC
+    // a two-player game leaves the Joy-Con split
+    for (int i = 0; i < 8; i++) hidSetNpadJoyAssignmentModeDual((HidNpadIdType)i);
+    hidMergeSingleJoyAsDualJoy(HidNpadIdType_No1, HidNpadIdType_No2);
+#endif
     PadState pad;
     padInitializeDefault(&pad);
 

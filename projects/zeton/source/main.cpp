@@ -328,6 +328,44 @@ static void fillRound(int x, int y, int w, int h, int r, uint32_t c, uint8_t a =
     drawNine(nine(r, 0), x, y, w, h, c, a);
 }
 
+// the focus frame, as on Switch 2: colours that turn around it. A band inside the edge is
+// filled; whatever is drawn next covers the middle
+static const uint32_t FOCUS_COLS[] = {0x7B5CFF, 0xB54DFF, 0xF052C8, 0xB54DFF, 0x5C7CFF};
+static void focusFrame(int x, int y, int w, int h, int r, uint8_t a = 255) {
+    const int n = sizeof FOCUS_COLS / sizeof *FOCUS_COLS, K = 10;
+    const float band = 12, turn = SDL_GetTicks() / 1000.f * .35f;
+    const float cx = x + w / 2.f, cy = y + h / 2.f;
+    r = std::max(0, std::min(r, std::min(w, h) / 2));
+    const float cs[4][3] = {{(float)(x + w - r), (float)(y + r), -90}, {(float)(x + w - r), (float)(y + h - r), 0},
+                            {(float)(x + r), (float)(y + h - r), 90}, {(float)(x + r), (float)(y + r), 180}};
+    std::vector<SDL_Vertex> v;
+    for (auto& c : cs)
+        for (int k = 0; k <= K; k++) {
+            float ang = (c[2] + 90.f * k / K) * (float)M_PI / 180.f, ca = cosf(ang), sa = sinf(ang);
+            float ox = c[0] + ca * r, oy = c[1] + sa * r;
+            float p = atan2f(oy - cy, ox - cx) / (2 * (float)M_PI) + turn;
+            p = (p - floorf(p)) * n;
+            int i = (int)p % n;
+            uint32_t col = mix(FOCUS_COLS[i], FOCUS_COLS[(i + 1) % n], p - floorf(p));
+            SDL_Color sc{(uint8_t)(col >> 16), (uint8_t)(col >> 8), (uint8_t)col, a};
+            SDL_Color edge = sc;
+            edge.a = 0;
+            v.push_back({{ox + ca, oy + sa}, edge, {0, 0}});  // one pixel of fade outside: no jagged edge
+            v.push_back({{ox, oy}, sc, {0, 0}});
+            v.push_back({{ox - ca * band, oy - sa * band}, sc, {0, 0}});
+        }
+    std::vector<int> idx;
+    const int P = (int)v.size() / 3;
+    for (int i = 0; i < P; i++) {
+        int a0 = 3 * i, b0 = 3 * ((i + 1) % P);
+        for (int j = 0; j < 2; j++) {
+            int q[6] = {a0 + j, a0 + j + 1, b0 + j + 1, a0 + j, b0 + j + 1, b0 + j};
+            idx.insert(idx.end(), q, q + 6);
+        }
+    }
+    SDL_RenderGeometry(R, nullptr, v.data(), (int)v.size(), idx.data(), (int)idx.size());
+}
+
 static void fillCircle(int cx, int cy, int r, uint32_t c, uint8_t a = 255) {
     int q = scaleQ();
     SDL_Texture*& t = circleCache[{r, q}];
@@ -730,7 +768,7 @@ static void startScraper() {
     if (!cfg.autoScrape) return;
     std::vector<ScrapeJob> jobs;
     for (auto& s : cfg.systems)
-        for (auto& g : s.games) jobs.push_back({s.id, s.thumbs, g.path, g.file, g.title});
+        for (auto& g : s.games) jobs.push_back({s.id, s.thumbs, g.path, g.file, g.title, g.dbName});
     scraper::start(jobs);
 }
 
@@ -1392,9 +1430,8 @@ static void drawCardRect(const Game& g, int x, int y, int w, int h, float e /*1 
     int bw = (int)(3 + 2 * e);
     int r = rad >= 0 ? rad : std::max(w, h) * CARD_R / CARD_PX;
     dropShadow(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, (int)(8 + 10 * e), (uint8_t)(45 + 45 * e), (int)(3 + 5 * e));
-    float pulse = .5f + .5f * sinf(SDL_GetTicks() / 1000.f * 4.f);
-    uint32_t frame = mix(col::card, mix(col::sel, 0xFFFFFF, pulse * .45f), e);
-    fillRound(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, frame);
+    fillRound(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, col::card);
+    if (e > 0) focusFrame(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, (uint8_t)(255 * std::min(1.f, e)));
     if (e > 0) fillRound(x - 1, y - 1, w + 2, h + 2, r + 1, col::card);
     Art* a = getArt(g);
     if (!pic) pic = a->card;
@@ -2581,9 +2618,6 @@ static void drawSettings() {
     int py = PANEL_Y + (int)((1 - e) * 40);
     uint32_t panel = darkTheme ? 0x3A3A3A : 0xFFFFFF;
     uint32_t hi = mix(panel, col::ink, darkTheme ? .12f : .06f);
-    float pulse = .5f + .5f * sinf(SDL_GetTicks() / 1000.f * 4.f);
-    uint32_t frame = mix(col::sel, 0xFFFFFF, pulse * .45f);
-
     dropShadow(PANEL_X, py, PANEL_W, PANEL_H, 26, 24, 120, 8);
     fillRound(PANEL_X, py, PANEL_W, PANEL_H, 26, panel);
 
@@ -2594,7 +2628,7 @@ static void drawSettings() {
         bool cur = i == setSec;
         int y = sy + i * 62;
         if (cur && !setInContent) {
-            fillRound(sx - 4, y - 4, SIDE_W + 8, 54 + 8, 18, frame);
+            focusFrame(sx - 4, y - 4, SIDE_W + 8, 54 + 8, 18);
             fillRound(sx, y, SIDE_W, 54, 14, hi);
         } else if (cur) fillRound(sx, y, SIDE_W, 54, 14, hi);
         drawText(tr(secNames[i]), sx + 20, y + 27 - capMidOf(F_M), F_M, cur ? col::ink : col::ink2);
@@ -2642,7 +2676,7 @@ static void drawSettings() {
         int y = cy + (i - setScroll) * ROW_H;
         bool cur = setInContent && i == setRow && r.kind != ROW_INFO;
         if (cur) {
-            fillRound(cx - 16, y - 2, cw + 24, ROW_H - 6, 16, frame);
+            focusFrame(cx - 16, y - 2, cw + 24, ROW_H - 6, 16);
             fillRound(cx - 13, y + 1, cw + 18, ROW_H - 12, 14, hi);
         }
         int mid = y + (ROW_H - 10) / 2;

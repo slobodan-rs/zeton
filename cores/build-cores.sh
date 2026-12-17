@@ -25,6 +25,7 @@ CORES=(
   "mednafen_pce_fast|https://github.com/libretro/beetle-pce-fast-libretro|.|make $MK|mednafen_pce_fast_libretro_libnx.a"
   "pcsx_rearmed|https://github.com/libretro/pcsx_rearmed|.|make -f Makefile.libretro $MK|pcsx_rearmed_libretro_libnx.a"
   "mupen64plus_next|https://github.com/libretro/mupen64plus-libretro-nx|.|make $MK|mupen64plus_next_libretro_libnx.a"
+  "fbneo|https://github.com/libretro/FBNeo|src/burner/libretro|make $MK ENABLE_RECOMPILER_FRAMEWORK=0|fbneo_libretro_libnx.a"
 )
 
 case "$TARGET" in

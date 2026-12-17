@@ -4,6 +4,8 @@
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <cstdlib>
+#include <unordered_map>
 
 static std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
@@ -47,6 +49,37 @@ void mkdirs(const std::string& path) {
     }
 }
 
+// romfs/arcade.txt (tools/arcade-names.py): zip name -> game name, empty for BIOS sets
+static const std::unordered_map<std::string, std::string>& arcadeNames() {
+    static const std::unordered_map<std::string, std::string> names = [] {
+        std::unordered_map<std::string, std::string> m;
+        std::string p = "romfs:/arcade.txt";
+#ifndef __SWITCH__
+        if (const char* r = getenv("ZETON_ROMFS")) p = std::string(r) + "/arcade.txt";
+#endif
+        if (FILE* f = fopen(p.c_str(), "r")) {
+            char line[512];
+            while (fgets(line, sizeof line, f)) {
+                char* tab = strchr(line, '\t');
+                if (!tab) continue;
+                *tab = 0;
+                size_t n = strlen(tab + 1);
+                while (n && (tab[n] == '\n' || tab[n] == '\r')) tab[n--] = 0;
+                m[line] = tab + 1;
+            }
+            fclose(f);
+        }
+        return m;
+    }();
+    return names;
+}
+
+static const std::string* arcadeName(const std::string& file) {
+    std::string base = lower(file.substr(0, file.find_last_of('.')));
+    auto it = arcadeNames().find(base);
+    return it == arcadeNames().end() ? nullptr : &it->second;
+}
+
 Game makeGame(const std::string& path, const std::string& sysId) {
     Game g;
     g.path = path;
@@ -56,6 +89,18 @@ Game makeGame(const std::string& path, const std::string& sysId) {
     std::string base = g.file;
     size_t dot = base.find_last_of('.');
     if (dot != std::string::npos) base = base.substr(0, dot);
+    if (sysId == "arcade")
+        if (const std::string* n = arcadeName(g.file))
+            if (!n->empty()) {
+                g.dbName = *n;
+                base = *n;
+                // "KOF '98 - The Slugfest / KOF '98 - Dream Match... (NGM-2420)": the first name only
+                size_t alt = base.find(" / ");
+                if (alt != std::string::npos) {
+                    size_t tag = base.find(" (", alt);
+                    base.erase(alt, tag == std::string::npos ? std::string::npos : tag - alt);
+                }
+            }
     size_t tag = std::string::npos;
     for (size_t i = 0; i < base.size(); i++)
         if (base[i] == '(' || base[i] == '[') { tag = i; break; }
@@ -287,8 +332,12 @@ static void scanDir(const std::string& dir, const System& s, std::vector<Game>& 
         const char* dot = strrchr(e->d_name, '.');
         if (!dot) continue;
         std::string ext = lower(dot + 1);
-        if (std::find(s.exts.begin(), s.exts.end(), ext) != s.exts.end())
-            out.push_back(makeGame(full, s.id));
+        if (std::find(s.exts.begin(), s.exts.end(), ext) == s.exts.end()) continue;
+        if (s.id == "arcade") {
+            const std::string* n = arcadeName(e->d_name);
+            if (n && n->empty()) continue;  // a BIOS set
+        }
+        out.push_back(makeGame(full, s.id));
     }
     closedir(d);
 }

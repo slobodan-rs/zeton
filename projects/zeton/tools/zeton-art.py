@@ -202,6 +202,18 @@ def candidates(index, names, base, title):
     return v
 
 
+def arcade_names():
+    """romfs/arcade.txt: zip name -> game name, empty for BIOS sets."""
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "romfs", "arcade.txt")
+    m = {}
+    if os.path.exists(f):
+        with open(f, encoding="utf-8") as fh:
+            for line in fh:
+                k, _, v = line.rstrip("\n").partition("\t")
+                m[k] = v
+    return m
+
+
 def read_ini(fs):
     data = fs.read("config/zeton/systems.ini")
     ini, sec = {}, None
@@ -276,11 +288,15 @@ def main():
             index.setdefault(match_key(n), []).append(n)
         nameset = set(names)
         raw = "https://raw.githubusercontent.com/libretro-thumbnails/%s/master/" % urllib.parse.quote(thumbs.replace(" ", "_"))
+        arcade = arcade_names() if sid == "arcade" else {}
         for base in todo:
-            title = re.split(r"[(\[]", base, maxsplit=1)[0].strip() or base
+            if arcade.get(base.lower()) == "":
+                continue  # a BIOS set
+            name = arcade.get(base.lower(), base)
+            title = re.split(r"[(\[]", name, maxsplit=1)[0].strip() or name
             png = None
             for t in [kind, (kind + 1) % 3, (kind + 2) % 3]:
-                for n in candidates(index, nameset, base, title):
+                for n in candidates(index, nameset, name, title):
                     body = get(raw + TYPES[t] + "/" + urllib.parse.quote(thumb_name(n)) + ".png")
                     if body and body[:4] == b"\x89PNG":
                         png = body

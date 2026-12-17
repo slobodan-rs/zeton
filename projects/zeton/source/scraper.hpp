@@ -11,6 +11,7 @@ struct ScrapeJob {
     std::string romPath;
     std::string romFile;
     std::string title;
+    std::string dbName;  // the database's name when the file is named otherwise (arcade sets)
 };
 
 namespace scraper {

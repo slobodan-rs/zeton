@@ -203,7 +203,7 @@ static Index& indexFor(CURL* c, const std::string& thumbSystem, bool& netError) 
 // a cut-off one ("... The Directo" -> "...") or the part before " - " ("Pepsiman - The Running
 // Hero" -> "Pepsiman"), each ranked a little lower
 static std::vector<std::string> candidates(Index& ix, const ScrapeJob& j) {
-    std::string base = baseName(j.romFile), key = matchKey(base);
+    std::string base = j.dbName.empty() ? baseName(j.romFile) : j.dbName, key = matchKey(base);
     std::vector<std::pair<std::string, int>> found;
     auto add = [&](const std::string& k, int pen) {
         auto it = ix.byKey.find(k);

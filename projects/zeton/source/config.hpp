@@ -26,6 +26,7 @@ struct Game {
     std::string title;
     std::string tags;
     std::string sysId;
+    std::string dbName;  // arcade: the set's name in the libretro database
 };
 
 struct System {

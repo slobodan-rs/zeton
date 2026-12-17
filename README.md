@@ -43,11 +43,30 @@ You need a Switch running homebrew (Atmosphère), or a Switch 2 with kaiHEN.
 | PC Engine                            | `pce`             | mednafen_pce_fast                                    |
 | PlayStation                          | `psx`             | pcsx_rearmed                                         |
 | Nintendo 64                          | `n64`             | mupen64plus_next                                     |
-| DS, arcade                           | `nds`, `arcade`   | RetroArch's own cores, from `sdmc:/retroarch/cores/` |
+| Arcade                               | `arcade`          | fbneo                                                |
+| DS                                   | `nds`             | RetroArch's own cores, from `sdmc:/retroarch/cores/` |
 
 Common other folder names work too, like `genesis`, `megadrive`, `famicom` or `sfc`.
 The ROMs folder and each system's folder can be changed in settings. Systems without a Zeton core
 use RetroArch's cores if you have them; those show RetroArch's own menu in game.
+
+### BIOS files
+
+Some systems need the console's own BIOS, which Zeton can't include. They go in the same folder
+RetroArch uses, `sdmc:/retroarch/cores/system/` on Switch 1 and `sdmc:/retroarch/system/` on
+Switch 2. File names have to match exactly, in lower case.
+
+| System              | File                                                                  | Needed                                             |
+| ------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
+| PlayStation         | `scph5501.bin` (USA), `scph5500.bin` (Japan), `scph5502.bin` (Europe) | recommended: most games run without it, some don't |
+| PC Engine CD        | `syscard3.pce`                                                        | for CD games                                       |
+| Famicom Disk System | `disksys.rom`                                                         | for `.fds` games                                   |
+| Game Boy Advance    | `gba_bios.bin`                                                        | no, optional                                       |
+| Neo Geo (arcade)    | `neogeo.zip`, next to the games in `roms/arcade/`                     | for Neo Geo games                                  |
+
+Arcade games have to be FBNeo sets, zipped and named the FBNeo way (`sf2.zip`, `mslug.zip`).
+Sets made for another emulator or another FBNeo version often don't start. Zeton shows the full
+game names and leaves BIOS sets such as `neogeo.zip` out of the list.
 
 Pictures are found even when file names are a little off, but No-Intro names like
 `Some Game (USA).sfc` match best. Settings → Library picks box art, title screens or screenshots.
@@ -165,6 +184,6 @@ give it a different name and logo, and don't present it as Žeton.
 
 ### Third party
 
-RetroArch is GPLv3 (our changes are in `cores/patches/`), the cores are GPLv2/MPL, snes9x and
-genesis_plus_gx are non-commercial only. Montserrat (`romfs/fonts/`: the logo
+RetroArch is GPLv3 (our changes are in `cores/patches/`), the cores are GPLv2/MPL, snes9x,
+genesis_plus_gx and fbneo are non-commercial only. Montserrat (`romfs/fonts/`: the logo
 and letters the system font lacks) is SIL OFL 1.1. Everything else uses the console's system font.

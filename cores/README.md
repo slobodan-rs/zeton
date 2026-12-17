@@ -2,7 +2,7 @@
 
 RetroArch 1.22.2 (pinned in `build-cores.sh`), patched and linked with one libretro core per .nro:
 fceumm, snes9x, gambatte, mgba, genesis_plus_gx, mednafen_pce_fast, pcsx_rearmed,
-mupen64plus_next. Fixes a core needs go in `patches/cores/<core>/`.
+mupen64plus_next, fbneo. Fixes a core needs go in `patches/cores/<core>/`.
 
 ```
 ./build-cores.sh switch1                # all cores, cores/out/switch1/

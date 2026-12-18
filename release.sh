@@ -25,7 +25,7 @@ licenses() { # $1 = dir
 sources() { # $1 = file
   {
     echo "Zeton $VER"
-    echo "source: https://github.com/<you>/zeton at $(git -C "$HERE" rev-parse HEAD)"
+    echo "source: https://github.com/slobodan-rs/zeton at $(git -C "$HERE" rev-parse HEAD)"
     echo
     echo "RetroArch https://github.com/libretro/RetroArch $(sed -n 's/^RA_COMMIT=//p' "$CORES/build-cores.sh")"
     echo "with cores/patches/ from the Zeton source"

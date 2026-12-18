@@ -263,6 +263,91 @@ index 0c0fc6a..bf5038c 100644
           if (auto_shaders_enable && core_name && *core_name)
           {
              if (video_shader_load_auto_shader_preset(
+diff --git a/input/drivers_joypad/switch_joypad.c b/input/drivers_joypad/switch_joypad.c
+index 4124eae..9441cbc 100644
+--- a/input/drivers_joypad/switch_joypad.c
++++ b/input/drivers_joypad/switch_joypad.c
+@@ -12,6 +12,9 @@
+ #include "../include/input_pad_view.h"
+ 
+ #include "../../retroarch.h"
++#ifdef HAVE_ZETON
++#include "../../zeton/zeton.h"
++#endif
+ #include "../../command.h"
+ /* TODO/FIXME - weird header include */
+ #include "string.h"
+@@ -156,6 +159,36 @@ static void switch_joypad_destroy(void)
+    memset(vibration_sent_to, 0, sizeof(vibration_sent_to));
+ }
+ 
++/* Which half a lone Joy-Con is: 1 left, 2 right, 0 anything else.
++ * The device type is not set for every Joy-Con; the style its buttons
++ * are read by is. */
++static unsigned switch_joypad_lone_side(unsigned i)
++{
++   u32 type  = hidGetNpadDeviceType((HidNpadIdType)i)
++      & (HidDeviceTypeBits_JoyLeft | HidDeviceTypeBits_JoyRight);
++   u32 style = hidGetNpadStyleSet((HidNpadIdType)i);
++   u32 attr  = padGetAttributes(&pad_states[i])
++      & (HidNpadAttribute_IsLeftConnected | HidNpadAttribute_IsRightConnected);
++
++   if (style & HidNpadStyleTag_NpadJoyLeft)
++      return 1;
++   if (style & HidNpadStyleTag_NpadJoyRight)
++      return 2;
++   if (type == HidDeviceTypeBits_JoyLeft)
++      return 1;
++   if (type == HidDeviceTypeBits_JoyRight)
++      return 2;
++   /* a pair with one half missing */
++   if (style & HidNpadStyleTag_NpadJoyDual)
++   {
++      if (attr == HidNpadAttribute_IsLeftConnected)
++         return 1;
++      if (attr == HidNpadAttribute_IsRightConnected)
++         return 2;
++   }
++   return 0;
++}
++
+ static void switch_joypad_poll(void)
+ {
+    int i, handheld;
+@@ -250,10 +283,12 @@ static void switch_joypad_poll(void)
+       unsigned input_split_joycon = input_config_get_split_joycon(i);
+       int pad_button              = padGetButtons(&pad_states[i]);
+       uint16_t bits               = 0;
++      unsigned side               = 0;
+       input_pad_view_t *v         = &switch_pads[i];
+       if (input_split_joycon && !handheld)
+       {
+-         if (hidGetNpadDeviceType((HidNpadIdType)i) & HidDeviceTypeBits_JoyLeft)
++         side = switch_joypad_lone_side(i);
++         if (side == 1)
+          {
+             if (pad_button & HidNpadButton_Left)
+                bits |= (uint16_t)HidNpadButton_B;
+@@ -278,7 +313,7 @@ static void switch_joypad_poll(void)
+             v->axes[2] = 0;
+             v->axes[3] = 0;
+          }
+-         else if (hidGetNpadDeviceType((HidNpadIdType)i) & HidDeviceTypeBits_JoyRight)
++         else if (side == 2)
+          {
+             if (pad_button & HidNpadButton_A)
+                bits |= (uint16_t)HidNpadButton_B;
+@@ -318,6 +353,10 @@ lblDefaultInputHandling:
+          v->axes[2] = stick_right_state.x;
+          v->axes[3] = -stick_right_state.y;
+       }
++#ifdef HAVE_ZETON
++      if (side)
++         bits = zeton_lone_pad(bits, v->axes);
++#endif
+       INPUT_PAD_VIEW_SET_BITS64(v, bits);
+    }
+ }
 diff --git a/runloop.c b/runloop.c
 index 5d31b87..8feaf11 100644
 --- a/runloop.c
@@ -303,10 +388,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..da285ff
+index 0000000..6da32f4
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1360 @@
+@@ -0,0 +1,1427 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -591,6 +676,64 @@ index 0000000..da285ff
 +   retro_get_system_info(&info);
 +   return    string_is_equal(info.library_name, "Mupen64Plus-Next")
 +          || string_is_equal(info.library_name, "PCSX-ReARMed");
++}
++
++/* What a lone Joy-Con lacks, by system; SL and SR come in as L and R.
++ * Select (the coin in arcade games) is the stick's click, on NES and Game
++ * Boy SL too. N64: SL is Z, X and Y are C-up and C-left, and the buttons
++ * are the four C ones while the stick is clicked. */
++uint16_t zeton_lone_pad(uint16_t bits, int16_t *axes)
++{
++   static int kind     = -1; /* 0 any, 1 no L and R, 2 N64 */
++   const uint16_t face = HidNpadButton_A | HidNpadButton_B
++      | HidNpadButton_X | HidNpadButton_Y;
++   const bool click    = (bits & HidNpadButton_StickL) != 0;
++
++   if (!zeton_st.active)
++      return bits;
++   if (kind < 0)
++   {
++      struct retro_system_info info;
++      memset(&info, 0, sizeof(info));
++      retro_get_system_info(&info);
++      if (string_is_equal(info.library_name, "Mupen64Plus-Next"))
++         kind = 2;
++      else
++         kind =    string_is_equal(info.library_name, "FCEUmm")
++                || string_is_equal(info.library_name, "Gambatte");
++   }
++   bits &= (uint16_t)~HidNpadButton_StickL;
++
++   if (kind == 2)
++   {
++      if (bits & HidNpadButton_L)
++         bits |= HidNpadButton_ZL;
++      bits &= (uint16_t)~HidNpadButton_L;
++      if (bits & HidNpadButton_Y)
++         axes[2] = -0x7fff;
++      else if (click && (bits & HidNpadButton_A))
++         axes[2] = 0x7fff;
++      if (bits & HidNpadButton_X)
++         axes[3] = -0x7fff;
++      else if (click && (bits & HidNpadButton_B))
++         axes[3] = 0x7fff;
++      return bits & (uint16_t)~(click ? face : (HidNpadButton_X | HidNpadButton_Y));
++   }
++
++   if (click || (kind == 1 && (bits & HidNpadButton_L)))
++      bits |= HidNpadButton_Minus;
++   if (kind == 1)
++      bits &= (uint16_t)~(HidNpadButton_L | HidNpadButton_R);
++   /* the d-pad, also for a core that reads the stick itself */
++   if (axes[0] < -0x4000)
++      bits |= HidNpadButton_Left;
++   else if (axes[0] > 0x4000)
++      bits |= HidNpadButton_Right;
++   if (axes[1] < -0x4000)
++      bits |= HidNpadButton_Up;
++   else if (axes[1] > 0x4000)
++      bits |= HidNpadButton_Down;
++   return bits;
 +}
 +
 +/* sharp bilinear: whole-number scale with nearest, then one bilinear step
@@ -1013,18 +1156,27 @@ index 0000000..da285ff
 +static u64 zeton_split_buttons(void)
 +{
 +   unsigned p, b;
-+   u64 m = 0;
++   u64 own, m = 0;
 +   const input_device_driver_t *joypad = input_state_get_ptr()->primary_joypad;
 +   if (!joypad || !joypad->view)
 +      return 0;
++   /* the core polls, and it stands still behind the menu */
++   if (zeton_st.open && joypad->poll)
++      joypad->poll();
 +   for (p = 0; p < 8; p++)
 +   {
 +      const input_pad_view_t *v = joypad->view(p);
 +      if (!v)
 +         continue;
++      own = 0;
 +      for (b = 0; b < 16; b++)
 +         if (BIT256_GET(v->buttons, b))
-+            m |= 1ULL << b;
++            own |= 1ULL << b;
++      /* the game's Select: no shortcut of ours starts with it */
++      if (hidGetNpadStyleSet((HidNpadIdType)p)
++            & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight))
++         own &= ~(u64)HidNpadButton_Minus;
++      m |= own;
 +      if (v->axes[1] < -0x4000)
 +         m |= HidNpadButton_Up;
 +      else if (v->axes[1] > 0x4000)
@@ -1669,10 +1821,10 @@ index 0000000..da285ff
 +};
 diff --git a/zeton/zeton.h b/zeton/zeton.h
 new file mode 100644
-index 0000000..3dc4171
+index 0000000..6e4e800
 --- /dev/null
 +++ b/zeton/zeton.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,36 @@
 +/* Zeton mode: active when the launcher left ZETON_RETURN_FILE behind
 + * (line 1: launcher path, then key=value lines). Otherwise stock RetroArch. */
 +#ifndef ZETON_H__
@@ -1697,6 +1849,8 @@ index 0000000..3dc4171
 +/* true when the in-game menu took the frame */
 +bool zeton_iterate(void);
 +void zeton_deinit(void);
++/* a lone Joy-Con's buttons and axes, fitted to the system */
++uint16_t zeton_lone_pad(uint16_t bits, int16_t *axes);
 +/* how long the core took for a frame: sets the CPU clock */
 +void zeton_frame_done(int64_t usec);
 +/* true when RetroArch's own notifications are to stay hidden */

@@ -93,20 +93,83 @@ static void setColor(uint32_t c, uint8_t a = 255) {
 
 static std::string romfsPath(const char* name);
 
-// the system font lacks some letters (Serbian љ): those come from Montserrat
+// the system font lacks some letters: those come from Montserrat
+static TTF_Font* fallbackFonts[F_COUNT];
 static TTF_Font* fallbackFont(int font) {
-    static TTF_Font* fb[F_COUNT];
     static bool tried[F_COUNT];
     if (!tried[font]) {
         tried[font] = true;
-        fb[font] = TTF_OpenFont(romfsPath("fonts/Montserrat-SemiBold.otf").c_str(), fontSizes[font]);
-        if (fb[font] && fontBold[font]) TTF_SetFontStyle(fb[font], TTF_STYLE_BOLD);
+        fallbackFonts[font] = TTF_OpenFont(romfsPath("fonts/Montserrat-SemiBold.otf").c_str(), fontSizes[font]);
+        if (fallbackFonts[font] && fontBold[font]) TTF_SetFontStyle(fallbackFonts[font], TTF_STYLE_BOLD);
     }
-    return fb[font];
+    return fallbackFonts[font];
 }
 
-// pieces of s, each drawn by one font
-struct Run { std::string s; TTF_Font* f; };
+// љ and њ out of the system font's own л or н and ь, joined at the upright they
+// share: the same weight and height as the letters around them. White, cached.
+static SDL_Surface* joinedGlyph(int font, uint32_t cp) {
+    static std::map<std::pair<int, uint32_t>, SDL_Surface*> cache;
+    auto it = cache.find({font, cp});
+    if (it != cache.end()) return it->second;
+    SDL_Surface*& out = cache[{font, cp}];
+    out = nullptr;
+    const char *left, *right;
+    switch (cp) {
+        case 0x0409: left = "Л"; right = "Ь"; break;
+        case 0x0459: left = "л"; right = "ь"; break;
+        case 0x040A: left = "Н"; right = "Ь"; break;
+        case 0x045A: left = "н"; right = "ь"; break;
+        default: return nullptr;
+    }
+    const bool upper = cp < 0x0430, l = cp == 0x0409 || cp == 0x0459;
+    if (!TTF_GlyphIsProvided32(fonts[font], upper ? 0x042C : 0x044C) ||
+        !TTF_GlyphIsProvided32(fonts[font], l ? (upper ? 0x041B : 0x043B) : (upper ? 0x041D : 0x043D)))
+        return nullptr;
+    SDL_Surface* half[2] = {};
+    const char* str[2] = {left, right};
+    for (int i = 0; i < 2; i++) {
+        SDL_Surface* raw = TTF_RenderUTF8_Blended(fonts[font], str[i], SDL_Color{255, 255, 255, 255});
+        if (!raw) continue;
+        half[i] = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+        SDL_FreeSurface(raw);
+    }
+    auto alpha = [](SDL_Surface* sf, int x, int y) {
+        return (int)(((uint32_t*)((uint8_t*)sf->pixels + y * sf->pitch))[x] >> 24);
+    };
+    if (half[0] && half[1]) {
+        // where the ink ends on the left half, and starts (and from which row) on the right one
+        int inkR = -1, inkL = half[1]->w, top = half[1]->h, bottom = -1;
+        for (int y = 0; y < half[0]->h; y++)
+            for (int x = 0; x < half[0]->w; x++)
+                if (alpha(half[0], x, y) > 127) inkR = std::max(inkR, x);
+        for (int y = 0; y < half[1]->h; y++)
+            for (int x = 0; x < half[1]->w; x++)
+                if (alpha(half[1], x, y) > 127) {
+                    inkL = std::min(inkL, x);
+                    top = std::min(top, y);
+                    bottom = std::max(bottom, y);
+                }
+        if (inkR >= 0 && bottom >= 0) {
+            // ь is the bare upright in its upper part: its thickness
+            int row = top + (bottom - top) / 5, stem = 0;
+            for (int x = inkL; x < half[1]->w && alpha(half[1], x, row) > 127; x++) stem++;
+            int at = std::max(0, inkR + 1 - stem - inkL);
+            int h = std::max(half[0]->h, half[1]->h), w = std::max(half[0]->w, at + half[1]->w);
+            out = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+            for (int i = 0; out && i < 2; i++)
+                for (int y = 0; y < half[i]->h; y++) {
+                    uint32_t* d = (uint32_t*)((uint8_t*)out->pixels + y * out->pitch) + (i ? at : 0);
+                    for (int x = 0; x < half[i]->w; x++)
+                        d[x] = std::max(d[x] >> 24, (uint32_t)alpha(half[i], x, y)) << 24 | 0xFFFFFF;
+                }
+        }
+    }
+    for (SDL_Surface* sf : half) SDL_FreeSurface(sf);
+    return out;
+}
+
+// pieces of s, each drawn by one font, or one joined letter
+struct Run { std::string s; TTF_Font* f; SDL_Surface* joined; };
 static std::vector<Run> textRuns(const std::string& s, int font) {
     std::vector<Run> runs;
     for (size_t i = 0; i < s.size();) {
@@ -121,9 +184,12 @@ static std::vector<Run> textRuns(const std::string& s, int font) {
 #else
         const bool bad = false;
 #endif
-        if (cp > 0x7F && (bad || !TTF_GlyphIsProvided32(f, cp)) && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp))
-            f = fallbackFont(font);
-        if (runs.empty() || runs.back().f != f) runs.push_back({"", f});
+        SDL_Surface* joined = nullptr;
+        if (cp > 0x7F && (bad || !TTF_GlyphIsProvided32(f, cp))) {
+            joined = joinedGlyph(font, cp);
+            if (!joined && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp)) f = fallbackFont(font);
+        }
+        if (runs.empty() || joined || runs.back().joined || runs.back().f != f) runs.push_back({"", f, joined});
         runs.back().s.append(s, i, n);
         i += n;
     }
@@ -132,11 +198,13 @@ static std::vector<Run> textRuns(const std::string& s, int font) {
 
 static SDL_Surface* renderRuns(const std::string& s, int font, SDL_Color col) {
     auto runs = textRuns(s, font);
-    if (runs.size() == 1 && runs[0].f == fonts[font]) return TTF_RenderUTF8_Blended(fonts[font], s.c_str(), col);
+    if (runs.size() == 1 && runs[0].f == fonts[font] && !runs[0].joined) return TTF_RenderUTF8_Blended(fonts[font], s.c_str(), col);
     std::vector<SDL_Surface*> parts;
     int w = 0, h = TTF_FontHeight(fonts[font]), asc = TTF_FontAscent(fonts[font]);
     for (auto& r : runs) {
-        SDL_Surface* p = TTF_RenderUTF8_Blended(r.f, r.s.c_str(), col);
+        SDL_Surface* p = r.joined ? SDL_ConvertSurfaceFormat(r.joined, SDL_PIXELFORMAT_ARGB8888, 0)
+                                  : TTF_RenderUTF8_Blended(r.f, r.s.c_str(), col);
+        if (p && r.joined) SDL_SetSurfaceColorMod(p, col.r, col.g, col.b);
         parts.push_back(p);
         if (p) w += p->w;
     }
@@ -186,8 +254,8 @@ static void gcText() {
 static int textWidth(const std::string& s, int font) {
     int w = 0;
     for (auto& r : textRuns(s, font)) {
-        int rw = 0;
-        TTF_SizeUTF8(r.f, r.s.c_str(), &rw, nullptr);
+        int rw = r.joined ? r.joined->w : 0;
+        if (!r.joined) TTF_SizeUTF8(r.f, r.s.c_str(), &rw, nullptr);
         w += rw;
     }
     return w;
@@ -3358,6 +3426,8 @@ int main(int argc, char** argv) {
         if (p->tex) SDL_DestroyTexture(p->tex);
     for (auto& kv : textCache) SDL_DestroyTexture(kv.second.tex);
     for (auto* f : fonts) if (f) TTF_CloseFont(f);
+    // a romfs file still open after romfsExit crashes the exit, and with it starting a game
+    for (auto* f : fallbackFonts) if (f) TTF_CloseFont(f);
     SDL_DestroyRenderer(R);
     SDL_DestroyWindow(win);
     IMG_Quit();

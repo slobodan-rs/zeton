@@ -111,6 +111,23 @@ controller. Hold one sideways and press SL + SR to split them into two players; 
 left one and R on the right one together to join them again. A lone Joy-Con has only + or −, so
 hold it for a second to open the pause menu.
 
+Held sideways with SL and SR on top, a lone Joy-Con plays like this:
+
+| Joy-Con | In the game |
+|---|---|
+| Stick | D-pad (N64: the stick) |
+| Bottom, right, top, left button | B, A, X, Y |
+| SL / SR | L / R |
+| + or − | Start, for that player |
+| Stick click | Select; Coin in arcade games |
+
+- **NES, Game Boy:** SL is Select too.
+- **N64:** SL is Z and SR is R. The top button is C-up and the left one C-left; hold the stick
+  in and the four buttons are the four C buttons. There is no L and no D-pad.
+- **PlayStation:** there is no L2 or R2.
+
+Many NES games read Start and Select from player 1 only, as on the real console.
+
 ### Save sync
 
 Settings → Gameplay → Sync saves with another Switch copies saves (and optionally save states)

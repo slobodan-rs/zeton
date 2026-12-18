@@ -25,6 +25,7 @@ CORES=(
   "mednafen_pce_fast|https://github.com/libretro/beetle-pce-fast-libretro|.|make $MK|mednafen_pce_fast_libretro_libnx.a"
   "pcsx_rearmed|https://github.com/libretro/pcsx_rearmed|.|make -f Makefile.libretro $MK|pcsx_rearmed_libretro_libnx.a"
   "mupen64plus_next|https://github.com/libretro/mupen64plus-libretro-nx|.|make $MK|mupen64plus_next_libretro_libnx.a"
+  "fbneo|https://github.com/libretro/FBNeo|src/burner/libretro|make $MK ENABLE_RECOMPILER_FRAMEWORK=0|fbneo_libretro_libnx.a"
 )
 
 case "$TARGET" in
@@ -37,8 +38,8 @@ WANT=("$@")
 # extra make flags per target; a core that gets them builds in a tree of its own
 declare -A TARGET_FLAGS=()
 if [[ "$TARGET" == switch2 ]]; then
-  # GLideN64 on GLES 3 until parallel-RDP runs well here
-  TARGET_FLAGS[mupen64plus_next]="GLES=1 GLES3=1 LIBNX=/opt/devkitpro/libounce"
+  # GLideN64 on GLES 3, parallel-RDP on Vulkan with the cxd4 RSP
+  TARGET_FLAGS[mupen64plus_next]="GLES=1 GLES3=1 HAVE_PARALLEL_RDP=1 LLE=1 LIBNX=/opt/devkitpro/libounce"
 fi
 
 S="$ROOT/.podman"

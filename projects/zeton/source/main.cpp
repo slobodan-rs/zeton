@@ -72,10 +72,10 @@ enum { F_S = 0, F_M, F_L, F_XL, F_TITLE, F_RT, F_RS, F_COUNT };  // RT/RS: setti
 static TTF_Font* fonts[F_COUNT];
 #ifdef ZETON_SWITCH2
 // the larger panel: smaller game title, bigger tabs and a clock that sits with the icons
-static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 38, 18, 15};
+static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 32, 18, 15};
 static const int F_TAB = F_M, F_CLOCK = F_M, TAB_H = 42, TAB_PAD = 22;
 #else
-static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 46, 18, 15};
+static const int fontSizes[F_COUNT] = {18, 22, 28, 40, 40, 18, 15};
 static const int F_TAB = F_S, F_CLOCK = F_L, TAB_H = 36, TAB_PAD = 18;
 #endif
 static const bool fontBold[F_COUNT] = {false, false, true, true, true, false, false};
@@ -93,20 +93,83 @@ static void setColor(uint32_t c, uint8_t a = 255) {
 
 static std::string romfsPath(const char* name);
 
-// the system font lacks some letters (Serbian љ): those come from Montserrat
+// the system font lacks some letters: those come from Montserrat
+static TTF_Font* fallbackFonts[F_COUNT];
 static TTF_Font* fallbackFont(int font) {
-    static TTF_Font* fb[F_COUNT];
     static bool tried[F_COUNT];
     if (!tried[font]) {
         tried[font] = true;
-        fb[font] = TTF_OpenFont(romfsPath("fonts/Montserrat-SemiBold.otf").c_str(), fontSizes[font]);
-        if (fb[font] && fontBold[font]) TTF_SetFontStyle(fb[font], TTF_STYLE_BOLD);
+        fallbackFonts[font] = TTF_OpenFont(romfsPath("fonts/Montserrat-SemiBold.otf").c_str(), fontSizes[font]);
+        if (fallbackFonts[font] && fontBold[font]) TTF_SetFontStyle(fallbackFonts[font], TTF_STYLE_BOLD);
     }
-    return fb[font];
+    return fallbackFonts[font];
 }
 
-// pieces of s, each drawn by one font
-struct Run { std::string s; TTF_Font* f; };
+// љ and њ out of the system font's own л or н and ь, joined at the upright they
+// share: the same weight and height as the letters around them. White, cached.
+static SDL_Surface* joinedGlyph(int font, uint32_t cp) {
+    static std::map<std::pair<int, uint32_t>, SDL_Surface*> cache;
+    auto it = cache.find({font, cp});
+    if (it != cache.end()) return it->second;
+    SDL_Surface*& out = cache[{font, cp}];
+    out = nullptr;
+    const char *left, *right;
+    switch (cp) {
+        case 0x0409: left = "Л"; right = "Ь"; break;
+        case 0x0459: left = "л"; right = "ь"; break;
+        case 0x040A: left = "Н"; right = "Ь"; break;
+        case 0x045A: left = "н"; right = "ь"; break;
+        default: return nullptr;
+    }
+    const bool upper = cp < 0x0430, l = cp == 0x0409 || cp == 0x0459;
+    if (!TTF_GlyphIsProvided32(fonts[font], upper ? 0x042C : 0x044C) ||
+        !TTF_GlyphIsProvided32(fonts[font], l ? (upper ? 0x041B : 0x043B) : (upper ? 0x041D : 0x043D)))
+        return nullptr;
+    SDL_Surface* half[2] = {};
+    const char* str[2] = {left, right};
+    for (int i = 0; i < 2; i++) {
+        SDL_Surface* raw = TTF_RenderUTF8_Blended(fonts[font], str[i], SDL_Color{255, 255, 255, 255});
+        if (!raw) continue;
+        half[i] = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+        SDL_FreeSurface(raw);
+    }
+    auto alpha = [](SDL_Surface* sf, int x, int y) {
+        return (int)(((uint32_t*)((uint8_t*)sf->pixels + y * sf->pitch))[x] >> 24);
+    };
+    if (half[0] && half[1]) {
+        // where the ink ends on the left half, and starts (and from which row) on the right one
+        int inkR = -1, inkL = half[1]->w, top = half[1]->h, bottom = -1;
+        for (int y = 0; y < half[0]->h; y++)
+            for (int x = 0; x < half[0]->w; x++)
+                if (alpha(half[0], x, y) > 127) inkR = std::max(inkR, x);
+        for (int y = 0; y < half[1]->h; y++)
+            for (int x = 0; x < half[1]->w; x++)
+                if (alpha(half[1], x, y) > 127) {
+                    inkL = std::min(inkL, x);
+                    top = std::min(top, y);
+                    bottom = std::max(bottom, y);
+                }
+        if (inkR >= 0 && bottom >= 0) {
+            // ь is the bare upright in its upper part: its thickness
+            int row = top + (bottom - top) / 5, stem = 0;
+            for (int x = inkL; x < half[1]->w && alpha(half[1], x, row) > 127; x++) stem++;
+            int at = std::max(0, inkR + 1 - stem - inkL);
+            int h = std::max(half[0]->h, half[1]->h), w = std::max(half[0]->w, at + half[1]->w);
+            out = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+            for (int i = 0; out && i < 2; i++)
+                for (int y = 0; y < half[i]->h; y++) {
+                    uint32_t* d = (uint32_t*)((uint8_t*)out->pixels + y * out->pitch) + (i ? at : 0);
+                    for (int x = 0; x < half[i]->w; x++)
+                        d[x] = std::max(d[x] >> 24, (uint32_t)alpha(half[i], x, y)) << 24 | 0xFFFFFF;
+                }
+        }
+    }
+    for (SDL_Surface* sf : half) SDL_FreeSurface(sf);
+    return out;
+}
+
+// pieces of s, each drawn by one font, or one joined letter
+struct Run { std::string s; TTF_Font* f; SDL_Surface* joined; };
 static std::vector<Run> textRuns(const std::string& s, int font) {
     std::vector<Run> runs;
     for (size_t i = 0; i < s.size();) {
@@ -116,9 +179,17 @@ static std::vector<Run> textRuns(const std::string& s, int font) {
         uint32_t cp = n == 1 ? c : n == 2 ? (c & 0x1F) : n == 3 ? (c & 0x0F) : (c & 0x07);
         for (size_t k = 1; k < n; k++) cp = (cp << 6) | (s[i + k] & 0x3F);
         TTF_Font* f = fonts[font];
-        if (cp > 0x7F && !TTF_GlyphIsProvided32(f, cp) && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp))
-            f = fallbackFont(font);
-        if (runs.empty() || runs.back().f != f) runs.push_back({"", f});
+#ifdef ZETON_SWITCH2
+        const bool bad = cp == 0x0409 || cp == 0x0459;  // Switch 2's љ is drawn broken
+#else
+        const bool bad = false;
+#endif
+        SDL_Surface* joined = nullptr;
+        if (cp > 0x7F && (bad || !TTF_GlyphIsProvided32(f, cp))) {
+            joined = joinedGlyph(font, cp);
+            if (!joined && fallbackFont(font) && TTF_GlyphIsProvided32(fallbackFont(font), cp)) f = fallbackFont(font);
+        }
+        if (runs.empty() || joined || runs.back().joined || runs.back().f != f) runs.push_back({"", f, joined});
         runs.back().s.append(s, i, n);
         i += n;
     }
@@ -127,11 +198,13 @@ static std::vector<Run> textRuns(const std::string& s, int font) {
 
 static SDL_Surface* renderRuns(const std::string& s, int font, SDL_Color col) {
     auto runs = textRuns(s, font);
-    if (runs.size() == 1 && runs[0].f == fonts[font]) return TTF_RenderUTF8_Blended(fonts[font], s.c_str(), col);
+    if (runs.size() == 1 && runs[0].f == fonts[font] && !runs[0].joined) return TTF_RenderUTF8_Blended(fonts[font], s.c_str(), col);
     std::vector<SDL_Surface*> parts;
     int w = 0, h = TTF_FontHeight(fonts[font]), asc = TTF_FontAscent(fonts[font]);
     for (auto& r : runs) {
-        SDL_Surface* p = TTF_RenderUTF8_Blended(r.f, r.s.c_str(), col);
+        SDL_Surface* p = r.joined ? SDL_ConvertSurfaceFormat(r.joined, SDL_PIXELFORMAT_ARGB8888, 0)
+                                  : TTF_RenderUTF8_Blended(r.f, r.s.c_str(), col);
+        if (p && r.joined) SDL_SetSurfaceColorMod(p, col.r, col.g, col.b);
         parts.push_back(p);
         if (p) w += p->w;
     }
@@ -181,8 +254,8 @@ static void gcText() {
 static int textWidth(const std::string& s, int font) {
     int w = 0;
     for (auto& r : textRuns(s, font)) {
-        int rw = 0;
-        TTF_SizeUTF8(r.f, r.s.c_str(), &rw, nullptr);
+        int rw = r.joined ? r.joined->w : 0;
+        if (!r.joined) TTF_SizeUTF8(r.f, r.s.c_str(), &rw, nullptr);
         w += rw;
     }
     return w;
@@ -321,6 +394,44 @@ static void fillRound(int x, int y, int w, int h, int r, uint32_t c, uint8_t a =
         return;
     }
     drawNine(nine(r, 0), x, y, w, h, c, a);
+}
+
+// the focus frame, as on Switch 2: colours that turn around it. A band inside the edge is
+// filled; whatever is drawn next covers the middle
+static const uint32_t FOCUS_COLS[] = {0x7B5CFF, 0xB54DFF, 0xF052C8, 0xB54DFF, 0x5C7CFF};
+static void focusFrame(int x, int y, int w, int h, int r, uint8_t a = 255) {
+    const int n = sizeof FOCUS_COLS / sizeof *FOCUS_COLS, K = 10;
+    const float band = 12, turn = SDL_GetTicks() / 1000.f * .35f;
+    const float cx = x + w / 2.f, cy = y + h / 2.f;
+    r = std::max(0, std::min(r, std::min(w, h) / 2));
+    const float cs[4][3] = {{(float)(x + w - r), (float)(y + r), -90}, {(float)(x + w - r), (float)(y + h - r), 0},
+                            {(float)(x + r), (float)(y + h - r), 90}, {(float)(x + r), (float)(y + r), 180}};
+    std::vector<SDL_Vertex> v;
+    for (auto& c : cs)
+        for (int k = 0; k <= K; k++) {
+            float ang = (c[2] + 90.f * k / K) * (float)M_PI / 180.f, ca = cosf(ang), sa = sinf(ang);
+            float ox = c[0] + ca * r, oy = c[1] + sa * r;
+            float p = atan2f(oy - cy, ox - cx) / (2 * (float)M_PI) + turn;
+            p = (p - floorf(p)) * n;
+            int i = (int)p % n;
+            uint32_t col = mix(FOCUS_COLS[i], FOCUS_COLS[(i + 1) % n], p - floorf(p));
+            SDL_Color sc{(uint8_t)(col >> 16), (uint8_t)(col >> 8), (uint8_t)col, a};
+            SDL_Color edge = sc;
+            edge.a = 0;
+            v.push_back({{ox + ca, oy + sa}, edge, {0, 0}});  // one pixel of fade outside: no jagged edge
+            v.push_back({{ox, oy}, sc, {0, 0}});
+            v.push_back({{ox - ca * band, oy - sa * band}, sc, {0, 0}});
+        }
+    std::vector<int> idx;
+    const int P = (int)v.size() / 3;
+    for (int i = 0; i < P; i++) {
+        int a0 = 3 * i, b0 = 3 * ((i + 1) % P);
+        for (int j = 0; j < 2; j++) {
+            int q[6] = {a0 + j, a0 + j + 1, b0 + j + 1, a0 + j, b0 + j + 1, b0 + j};
+            idx.insert(idx.end(), q, q + 6);
+        }
+    }
+    SDL_RenderGeometry(R, nullptr, v.data(), (int)v.size(), idx.data(), (int)idx.size());
 }
 
 static void fillCircle(int cx, int cy, int r, uint32_t c, uint8_t a = 255) {
@@ -614,14 +725,19 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Vertical", {"Вертикално", "Вертикально", "Verticale", "Verticale", "Vertical"}},
     {"Games run across the screen", {"Игре иду преко екрана", "Игры идут по горизонтали", "I giochi scorrono in orizzontale", "Les jeux défilent horizontalement", "Los juegos van en horizontal"}},
     {"Games run down the screen", {"Игре иду низ екран", "Игры идут по вертикали", "I giochi scorrono in verticale", "Les jeux défilent verticalement", "Los juegos van en vertical"}},
+    {"Opens the game menu. On a lone Joy-Con hold + or −", {"Отвара мени игре. На једном Joy-Con-у држи + или −", "Открывает меню игры. На одном Joy-Con удерживайте + или −", "Apre il menu del gioco. Con un solo Joy-Con tieni premuto + o −", "Ouvre le menu du jeu. Sur un seul Joy-Con, maintenez + ou −", "Abre el menú del juego. Con un solo Joy-Con mantén + o −"}},
+    {"Detached Joy-Con", {"Одвојени Joy-Con", "Отсоединённые Joy-Con", "Joy-Con staccati", "Joy-Con détachés", "Joy-Con separados"}},
+    {"Automatic", {"Аутоматски", "Автоматически", "Automatico", "Automatique", "Automático"}},
+    {"One player", {"Један играч", "Один игрок", "Un giocatore", "Un joueur", "Un jugador"}},
+    {"Two players", {"Два играча", "Два игрока", "Due giocatori", "Deux joueurs", "Dos jugadores"}},
+    {"Hold one sideways and press SL + SR for two players", {"Окрени један водоравно и притисни SL + SR за два играча", "Поверните один горизонтально и нажмите SL + SR для двух игроков", "Tienine uno in orizzontale e premi SL + SR per due giocatori", "Tenez-en un à l'horizontale et appuyez sur SL + SR pour deux joueurs", "Pon uno en horizontal y pulsa SL + SR para dos jugadores"}},
+    {"Two Joy-Con always work as one controller", {"Два Joy-Con-а увек раде као један контролер", "Два Joy-Con всегда работают как один контроллер", "Due Joy-Con funzionano sempre come un controller", "Deux Joy-Con fonctionnent toujours comme une seule manette", "Dos Joy-Con siempre funcionan como un mando"}},
+    {"Each Joy-Con is a player, held sideways", {"Сваки Joy-Con је један играч, држи се водоравно", "Каждый Joy-Con — отдельный игрок, держится горизонтально", "Ogni Joy-Con è un giocatore, tenuto in orizzontale", "Chaque Joy-Con est un joueur, tenu à l'horizontale", "Cada Joy-Con es un jugador, en horizontal"}},
     {"Continue where you left off", {"Настави где си стао", "Продолжать с того же места", "Riprendi da dove avevi lasciato", "Reprendre là où vous en étiez", "Continuar donde lo dejaste"}},
     {"Saves the game when you exit and picks up from there next time", {"Игра се чува при изласку и следећи пут наставља одатле", "Игра сохраняется при выходе и продолжится с того же места", "Salva la partita quando esci e la riprende da lì la volta dopo", "Sauvegarde la partie en quittant et la reprend au même endroit", "Guarda la partida al salir y la retoma desde ahí la próxima vez"}},
     {"Press + and − together during a game", {"Притисни + и − заједно током игре", "Нажмите + и − вместе во время игры", "Premi + e − insieme durante il gioco", "Appuyez sur + et − ensemble en jeu", "Pulsa + y − a la vez durante la partida"}},
-    {"Opens a menu to resume, save, load, restart or exit the game", {"Отвара мени за наставак, чување, учитавање, рестарт или излаз", "Открывает меню: сохранение, загрузка, перезапуск и выход", "Apre un menu per riprendere, salvare, caricare, ricominciare o uscire", "Ouvre un menu pour reprendre, sauvegarder, charger, recommencer ou quitter", "Abre un menú para continuar, guardar, cargar, reiniciar o salir"}},
     {"Press − with ZL or ZR for 2× speed", {"Притисни − и ZL или ZR за двоструку брзину", "Нажмите − и ZL или ZR для ускорения в 2 раза", "Premi − e ZL o ZR per la velocità 2×", "Appuyez sur − et ZL ou ZR pour accélérer ×2", "Pulsa − y ZL o ZR para ir al doble de velocidad"}},
-    {"Press again to go back to normal speed", {"Притисни поново за нормалну брзину", "Нажмите ещё раз, чтобы вернуть обычную скорость", "Premi di nuovo per tornare alla velocità normale", "Appuyez à nouveau pour revenir à la vitesse normale", "Pulsa otra vez para volver a la velocidad normal"}},
     {"Press − with R to save, hold − with L to load", {"Притисни − и R да сачуваш, држи − и L да учиташ", "Сохраняйте с − и R, загружайте, удерживая − и L", "Premi − e R per salvare, tieni premuti − e L per caricare", "Sauvegardez avec − et R, chargez en maintenant − et L", "Pulsa − y R para guardar, mantén − y L para cargar"}},
-    {"Uses the slot chosen in the in-game menu", {"Користи слот изабран у менију игре", "Используется слот, выбранный в меню игры", "Usa lo slot scelto nel menu di gioco", "Utilise l'emplacement choisi dans le menu en jeu", "Usa la ranura elegida en el menú del juego"}},
     {"Works with Жeton cores", {"Ради са Жeton језгрима", "Работает с ядрами Жeton", "Funziona con i core Жeton", "Fonctionne avec les cœurs Жeton", "Funciona con los núcleos Жeton"}},
     {"RetroArch's own cores keep RetroArch's menu", {"RetroArch језгра задржавају RetroArch мени", "Ядра RetroArch сохраняют меню RetroArch", "I core di RetroArch mantengono il menu di RetroArch", "Les cœurs de RetroArch gardent le menu de RetroArch", "Los núcleos de RetroArch mantienen el menú de RetroArch"}},
     {"Theme", {"Тема", "Тема", "Tema", "Thème", "Tema"}},
@@ -720,7 +836,7 @@ static void startScraper() {
     if (!cfg.autoScrape) return;
     std::vector<ScrapeJob> jobs;
     for (auto& s : cfg.systems)
-        for (auto& g : s.games) jobs.push_back({s.id, s.thumbs, g.path, g.file, g.title});
+        for (auto& g : s.games) jobs.push_back({s.id, s.thumbs, g.path, g.file, g.title, g.dbName});
     scraper::start(jobs);
 }
 
@@ -926,10 +1042,10 @@ static std::string upscaleInfo(const System& s) {
     int panel = tv ? 1080 : 720;
 #endif
     if (s.id == "n64") {
-        if (!s.upscale) return "320×240  ›  640×480";
 #ifdef ZETON_SWITCH2
-        return "320×240  ›  1440×1080, 4× MSAA";
+        return s.upscale ? "320×240  ›  1280×960" : "320×240";
 #else
+        if (!s.upscale) return "320×240  ›  640×480";
         return tv ? "320×240  ›  1440×1080" : "320×240  ›  960×720";
 #endif
     }
@@ -955,7 +1071,7 @@ static bool launch(const Game& g) {
 
     // our cores read this on exit and relaunch us
     if (cfg.isZetonCore(*s)) {
-        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nfps=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, s->showFps ? 1 : 0, cfg.language.c_str()); fclose(f); }
+        if (FILE* f = fopen(RETURN_FILE, "w")) { fprintf(f, "%s\nresume=%d\ninteger=%d\nscale=%d\nfps=%d\njoycon=%d\nlang=%s\n", selfPath.c_str(), cfg.resume ? 1 : 0, s->pixelPerfect ? 1 : 0, s->upscale ? 1 : 0, s->showFps ? 1 : 0, cfg.joycon, cfg.language.c_str()); fclose(f); }
     }
     std::string args = "\"" + core + "\" \"" + g.path + "\"";
     if (R_FAILED(envSetNextLoad(core.c_str(), args.c_str()))) { showToast("envSetNextLoad failed"); return false; }
@@ -1382,9 +1498,8 @@ static void drawCardRect(const Game& g, int x, int y, int w, int h, float e /*1 
     int bw = (int)(3 + 2 * e);
     int r = rad >= 0 ? rad : std::max(w, h) * CARD_R / CARD_PX;
     dropShadow(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, (int)(8 + 10 * e), (uint8_t)(45 + 45 * e), (int)(3 + 5 * e));
-    float pulse = .5f + .5f * sinf(SDL_GetTicks() / 1000.f * 4.f);
-    uint32_t frame = mix(col::card, mix(col::sel, 0xFFFFFF, pulse * .45f), e);
-    fillRound(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, frame);
+    fillRound(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, col::card);
+    if (e > 0) focusFrame(x - bw, y - bw, w + 2 * bw, h + 2 * bw, r + bw, (uint8_t)(255 * std::min(1.f, e)));
     if (e > 0) fillRound(x - 1, y - 1, w + 2, h + 2, r + 1, col::card);
     Art* a = getArt(g);
     if (!pic) pic = a->card;
@@ -2278,9 +2393,8 @@ static std::vector<SNote> settingsNotes() {
         else n.push_back({tr("Shared with RetroArch"), tr("Saves from RetroArch on the same console are synced too")});
         return n;
     }
-    return {{tr("Press + and − together during a game"), tr("Opens a menu to resume, save, load, restart or exit the game")},
-            {tr("Press − with R to save, hold − with L to load"), tr("Uses the slot chosen in the in-game menu")},
-            {tr("Press − with ZL or ZR for 2× speed"), tr("Press again to go back to normal speed")},
+    return {{tr("Press + and − together during a game"), tr("Opens the game menu. On a lone Joy-Con hold + or −")},
+            {tr("Press − with R to save, hold − with L to load"), tr("Press − with ZL or ZR for 2× speed")},
             {tr("Works with Жeton cores"), tr("RetroArch's own cores keep RetroArch's menu")}};
 }
 
@@ -2495,6 +2609,14 @@ static std::vector<SRow> settingsRows() {
         r.on = cfg.resume;
         r.act = [](int) { cfg.resume = !cfg.resume; cfg.save(); };
         rows.push_back(r);
+        static const char* const jcName[] = {"Automatic", "One player", "Two players"};
+        static const char* const jcSub[] = {"Hold one sideways and press SL + SR for two players",
+                                            "Two Joy-Con always work as one controller",
+                                            "Each Joy-Con is a player, held sideways"};
+        r = SRow{tr("Detached Joy-Con"), tr(jcSub[cfg.joycon]), ROW_CHOICE};
+        r.value = tr(jcName[cfg.joycon]);
+        r.act = [](int dir) { cfg.joycon = (cfg.joycon + (dir < 0 ? 2 : 1)) % 3; cfg.save(); };
+        rows.push_back(r);
         r = SRow{tr("Sync saves with another Switch"), tr("Over the same Wi-Fi, or directly without a router"), ROW_NAV};
         r.act = [](int) { syncPage = true; syncReturnRow = setRow; setRow = 0; setScroll = 0; };
         rows.push_back(r);
@@ -2564,9 +2686,6 @@ static void drawSettings() {
     int py = PANEL_Y + (int)((1 - e) * 40);
     uint32_t panel = darkTheme ? 0x3A3A3A : 0xFFFFFF;
     uint32_t hi = mix(panel, col::ink, darkTheme ? .12f : .06f);
-    float pulse = .5f + .5f * sinf(SDL_GetTicks() / 1000.f * 4.f);
-    uint32_t frame = mix(col::sel, 0xFFFFFF, pulse * .45f);
-
     dropShadow(PANEL_X, py, PANEL_W, PANEL_H, 26, 24, 120, 8);
     fillRound(PANEL_X, py, PANEL_W, PANEL_H, 26, panel);
 
@@ -2577,7 +2696,7 @@ static void drawSettings() {
         bool cur = i == setSec;
         int y = sy + i * 62;
         if (cur && !setInContent) {
-            fillRound(sx - 4, y - 4, SIDE_W + 8, 54 + 8, 18, frame);
+            focusFrame(sx - 4, y - 4, SIDE_W + 8, 54 + 8, 18);
             fillRound(sx, y, SIDE_W, 54, 14, hi);
         } else if (cur) fillRound(sx, y, SIDE_W, 54, 14, hi);
         drawText(tr(secNames[i]), sx + 20, y + 27 - capMidOf(F_M), F_M, cur ? col::ink : col::ink2);
@@ -2625,7 +2744,7 @@ static void drawSettings() {
         int y = cy + (i - setScroll) * ROW_H;
         bool cur = setInContent && i == setRow && r.kind != ROW_INFO;
         if (cur) {
-            fillRound(cx - 16, y - 2, cw + 24, ROW_H - 6, 16, frame);
+            focusFrame(cx - 16, y - 2, cw + 24, ROW_H - 6, 16);
             fillRound(cx - 13, y + 1, cw + 18, ROW_H - 12, 14, hi);
         }
         int mid = y + (ROW_H - 10) / 2;
@@ -3021,6 +3140,11 @@ int main(int argc, char** argv) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+#ifndef ZETON_PC
+    // a two-player game leaves the Joy-Con split
+    for (int i = 0; i < 8; i++) hidSetNpadJoyAssignmentModeDual((HidNpadIdType)i);
+    hidMergeSingleJoyAsDualJoy(HidNpadIdType_No1, HidNpadIdType_No2);
+#endif
     PadState pad;
     padInitializeDefault(&pad);
 
@@ -3302,6 +3426,8 @@ int main(int argc, char** argv) {
         if (p->tex) SDL_DestroyTexture(p->tex);
     for (auto& kv : textCache) SDL_DestroyTexture(kv.second.tex);
     for (auto* f : fonts) if (f) TTF_CloseFont(f);
+    // a romfs file still open after romfsExit crashes the exit, and with it starting a game
+    for (auto* f : fallbackFonts) if (f) TTF_CloseFont(f);
     SDL_DestroyRenderer(R);
     SDL_DestroyWindow(win);
     IMG_Quit();

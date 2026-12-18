@@ -4,6 +4,8 @@
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <cstdlib>
+#include <unordered_map>
 
 static std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
@@ -47,6 +49,37 @@ void mkdirs(const std::string& path) {
     }
 }
 
+// romfs/arcade.txt (tools/arcade-names.py): zip name -> game name, empty for BIOS sets
+static const std::unordered_map<std::string, std::string>& arcadeNames() {
+    static const std::unordered_map<std::string, std::string> names = [] {
+        std::unordered_map<std::string, std::string> m;
+        std::string p = "romfs:/arcade.txt";
+#ifndef __SWITCH__
+        if (const char* r = getenv("ZETON_ROMFS")) p = std::string(r) + "/arcade.txt";
+#endif
+        if (FILE* f = fopen(p.c_str(), "r")) {
+            char line[512];
+            while (fgets(line, sizeof line, f)) {
+                char* tab = strchr(line, '\t');
+                if (!tab) continue;
+                *tab = 0;
+                size_t n = strlen(tab + 1);
+                while (n && (tab[n] == '\n' || tab[n] == '\r')) tab[n--] = 0;
+                m[line] = tab + 1;
+            }
+            fclose(f);
+        }
+        return m;
+    }();
+    return names;
+}
+
+static const std::string* arcadeName(const std::string& file) {
+    std::string base = lower(file.substr(0, file.find_last_of('.')));
+    auto it = arcadeNames().find(base);
+    return it == arcadeNames().end() ? nullptr : &it->second;
+}
+
 Game makeGame(const std::string& path, const std::string& sysId) {
     Game g;
     g.path = path;
@@ -56,6 +89,18 @@ Game makeGame(const std::string& path, const std::string& sysId) {
     std::string base = g.file;
     size_t dot = base.find_last_of('.');
     if (dot != std::string::npos) base = base.substr(0, dot);
+    if (sysId == "arcade")
+        if (const std::string* n = arcadeName(g.file))
+            if (!n->empty()) {
+                g.dbName = *n;
+                base = *n;
+                // "KOF '98 - The Slugfest / KOF '98 - Dream Match... (NGM-2420)": the first name only
+                size_t alt = base.find(" / ");
+                if (alt != std::string::npos) {
+                    size_t tag = base.find(" (", alt);
+                    base.erase(alt, tag == std::string::npos ? std::string::npos : tag - alt);
+                }
+            }
     size_t tag = std::string::npos;
     for (size_t i = 0; i < base.size(); i++)
         if (base[i] == '(' || base[i] == '[') { tag = i; break; }
@@ -146,6 +191,7 @@ void Config::load() {
     if (g.count("list_view")) rowView = g["list_view"] != "vertical";
     if (g.count("art")) artKind = g["art"] == "title" ? 1 : g["art"] == "snap" ? 2 : 0;
     if (g.count("sync")) syncDirect = g["sync"] == "direct";
+    if (g.count("joycon")) joycon = g["joycon"] == "one" ? 1 : g["joycon"] == "two" ? 2 : 0;
     if (g.count("sync_states")) syncStates = g["sync_states"] == "1";
     if (g.count("resume")) resume = !(g["resume"] == "0" || lower(g["resume"]) == "false");
     if (g.count("auto_scrape")) autoScrape = !(g["auto_scrape"] == "0" || lower(g["auto_scrape"]) == "false");
@@ -214,10 +260,10 @@ void Config::save() const {
     fprintf(f, "; integer_scale=1 (per platform): pixel perfect, scale games by whole numbers only\n");
     fprintf(f, "; upscale=0 (per platform): the emulator's own picture instead of the recommended one\n");
     fprintf(f, "; show_fps=1 (per platform): frames per second in the corner while playing\n");
-    fprintf(f, "[general]\ncores_dir=%s\nroms_root=%s\nshow_empty=%d\nauto_scrape=%d\nresume=%d\nart=%s\ntheme=%s\nlanguage=%s\nlist_view=%s\nsync=%s\nsync_states=%d\n\n", coresDir.c_str(),
+    fprintf(f, "[general]\ncores_dir=%s\nroms_root=%s\nshow_empty=%d\nauto_scrape=%d\nresume=%d\nart=%s\ntheme=%s\nlanguage=%s\nlist_view=%s\nsync=%s\nsync_states=%d\njoycon=%s\n\n", coresDir.c_str(),
             romsRoot.c_str(), showEmpty ? 1 : 0, autoScrape ? 1 : 0, resume ? 1 : 0,
             artKind == 1 ? "title" : artKind == 2 ? "snap" : "box", theme.c_str(), language.c_str(), rowView ? "horizontal" : "vertical",
-            syncDirect ? "direct" : "wifi", syncStates ? 1 : 0);
+            syncDirect ? "direct" : "wifi", syncStates ? 1 : 0, joycon == 1 ? "one" : joycon == 2 ? "two" : "auto");
     for (auto& s : systems) {
         fprintf(f, "[%s]\n", s.id.c_str());
         fprintf(f, "name=%s\nshort=%s\ncolor=%06X\n", s.name.c_str(), s.shortName.c_str(), (unsigned)s.color);
@@ -286,8 +332,12 @@ static void scanDir(const std::string& dir, const System& s, std::vector<Game>& 
         const char* dot = strrchr(e->d_name, '.');
         if (!dot) continue;
         std::string ext = lower(dot + 1);
-        if (std::find(s.exts.begin(), s.exts.end(), ext) != s.exts.end())
-            out.push_back(makeGame(full, s.id));
+        if (std::find(s.exts.begin(), s.exts.end(), ext) == s.exts.end()) continue;
+        if (s.id == "arcade") {
+            const std::string* n = arcadeName(e->d_name);
+            if (n && n->empty()) continue;  // a BIOS set
+        }
+        out.push_back(makeGame(full, s.id));
     }
     closedir(d);
 }

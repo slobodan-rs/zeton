@@ -1,0 +1,379 @@
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.cpp b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+index ca0ea12d..c0af7949 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+@@ -209,41 +209,20 @@ void Compiler::PopRegs(bool saveHiRegs, bool saveRegsToBeChanged)
+ Compiler::Compiler(melonDS::NDS& nds) : Arm64Gen::ARM64XEmitter(), NDS(nds)
+ {
+ #ifdef __SWITCH__
+-    JitRWBase = aligned_alloc(0x1000, JitMemSize);
+-
+-    JitRXStart = (u8*)&__start__ - JitMemSize - 0x1000;
+-    virtmemLock();
+-    JitRWStart = virtmemFindAslr(JitMemSize, 0x1000);
+-    MemoryInfo info = {0};
+-    u32 pageInfo = {0};
+-    int i = 0;
+-    while (JitRXStart != NULL)
++    // separate rw and rx views of the same code
++    Result rc = jitCreate(&m_jit, ARMJIT_Global::CodeMemorySliceSize);
++    if (R_FAILED(rc) || jitGetRwAddr(&m_jit) == jitGetRxAddr(&m_jit)
++#ifndef __SWITCH2__
++        || m_jit.type != JitType_CodeMemory || R_FAILED(jitTransitionToWritable(&m_jit))
++#endif
++        )
+     {
+-        svcQueryMemory(&info, &pageInfo, (u64)JitRXStart);
+-        if (info.type != MemType_Unmapped)
+-            JitRXStart = (void*)((u8*)info.addr - JitMemSize - 0x1000);
+-        else
+-            break;
+-        if (i++ > 8)
+-        {
+-            Log(LogLevel::Error, "couldn't find unmapped place for jit memory\n");
+-            JitRXStart = NULL;
+-        }
++        Log(LogLevel::Error, "could not get JIT memory: %x\n", rc);
++        abort();
+     }
+ 
+-    assert(JitRXStart != NULL);
+-
+-    bool succeded = R_SUCCEEDED(svcMapProcessCodeMemory(envGetOwnProcessHandle(), (u64)JitRXStart, (u64)JitRWBase, JitMemSize));
+-    assert(succeded);
+-    succeded = R_SUCCEEDED(svcSetProcessMemoryPermission(envGetOwnProcessHandle(), (u64)JitRXStart, JitMemSize, Perm_Rx));
+-    assert(succeded);
+-    succeded = R_SUCCEEDED(svcMapProcessMemory(JitRWStart, envGetOwnProcessHandle(), (u64)JitRXStart, JitMemSize));
+-    assert(succeded);
+-
+-    virtmemUnlock();
+-
+-    SetCodeBase((u8*)JitRWStart, (u8*)JitRXStart);
+-    JitMemMainSize = JitMemSize;
++    SetCodeBase((u8*)jitGetRwAddr(&m_jit), (u8*)jitGetRxAddr(&m_jit));
++    JitMemMainSize = ARMJIT_Global::CodeMemorySliceSize;
+ #else
+     ARMJIT_Global::Init();
+ 
+@@ -453,18 +432,11 @@ Compiler::Compiler(melonDS::NDS& nds) : Arm64Gen::ARM64XEmitter(), NDS(nds)
+ Compiler::~Compiler()
+ {
+ #ifdef __SWITCH__
+-    if (JitRWStart != NULL)
+-    {
+-        bool succeded = R_SUCCEEDED(svcUnmapProcessMemory(JitRWStart, envGetOwnProcessHandle(), (u64)JitRXStart, JitMemSize));
+-        assert(succeded);
+-        succeded = R_SUCCEEDED(svcUnmapProcessCodeMemory(envGetOwnProcessHandle(), (u64)JitRXStart, (u64)JitRWBase, JitMemSize));
+-        assert(succeded);
+-        free(JitRWBase);
+-    }
+-#endif
+-
++    jitClose(&m_jit);
++#else
+     ARMJIT_Global::FreeCodeMem(CodeMemBase);
+     ARMJIT_Global::DeInit();
++#endif
+ }
+ 
+ void Compiler::LoadCycles()
+@@ -835,10 +807,12 @@ void Compiler::Reset()
+     SetCodePtr(0);
+     OtherCodeRegion = JitMemMainSize;
+ 
++#ifndef __SWITCH__
+     const u32 brk_0 = 0xD4200000;
+ 
+     for (int i = 0; i < (JitMemMainSize + JitMemSecondarySize) / 4; i++)
+         *(((u32*)GetRWPtr()) + i) = brk_0;
++#endif
+ }
+ 
+ void Compiler::Comp_AddCycles_C(bool forceNonConstant)
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.h b/src/ARMJIT_A64/ARMJIT_Compiler.h
+index 5a79d8b9..993c3d6e 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.h
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.h
+@@ -270,11 +270,6 @@ public:
+ 
+     bool IrregularCycles = false;
+ 
+-#ifdef __SWITCH__
+-    void* JitRWBase;
+-    void* JitRWStart;
+-    void* JitRXStart;
+-#endif
+     void* CodeMemBase;
+ 
+     void* ReadBanked, *WriteBanked;
+diff --git a/src/ARMJIT_Global.cpp b/src/ARMJIT_Global.cpp
+index e4aa42f9..2a55513f 100644
+--- a/src/ARMJIT_Global.cpp
++++ b/src/ARMJIT_Global.cpp
+@@ -1,6 +1,15 @@
+ #include "ARMJIT_Global.h"
+ #include "ARMJIT_Memory.h"
+ 
++#ifdef __SWITCH__
++// nothing global here: the compiler gets its own memory from jitCreate
++namespace melonDS::ARMJIT_Global
++{
++void Init() {}
++void DeInit() {}
++}
++#else
++
+ #ifdef _WIN32
+ #include <windows.h>
+ #else
+@@ -126,3 +135,5 @@ void DeInit()
+ }
+ 
+ }
++
++#endif
+diff --git a/src/ARMJIT_Memory.cpp b/src/ARMJIT_Memory.cpp
+index c64bad1f..f92139e0 100644
+--- a/src/ARMJIT_Memory.cpp
++++ b/src/ARMJIT_Memory.cpp
+@@ -116,47 +116,7 @@ using Platform::LogLevel;
+ #endif
+ 
+ #if defined(__SWITCH__)
+-// with LTO the symbols seem to be not properly overriden
+-// if they're somewhere else
+-
+-void HandleFault(u64 pc, u64 lr, u64 fp, u64 faultAddr, u32 desc);
+-
+-extern "C"
+-{
+-
+-void ARM_RestoreContext(u64* registers) __attribute__((noreturn));
+-
+-extern char __start__;
+-extern char __rodata_start;
+-
+-alignas(16) u8 __nx_exception_stack[0x8000];
+-u64 __nx_exception_stack_size = 0x8000;
+-
+-void __libnx_exception_handler(ThreadExceptionDump* ctx)
+-{
+-    ARMJIT_Memory::FaultDescription desc;
+-    u8* curArea = (u8*)(NDS::CurCPU == 0 ? ARMJIT_Memory::FastMem9Start : ARMJIT_Memory::FastMem7Start);
+-    desc.EmulatedFaultAddr = (u8*)ctx->far.x - curArea;
+-    desc.FaultPC = (u8*)ctx->pc.x;
+-
+-    u64 integerRegisters[33];
+-    memcpy(integerRegisters, &ctx->cpu_gprs[0].x, 8*29);
+-    integerRegisters[29] = ctx->fp.x;
+-    integerRegisters[30] = ctx->lr.x;
+-    integerRegisters[31] = ctx->sp.x;
+-    integerRegisters[32] = ctx->pc.x;
+-
+-    if (Melon::FaultHandler(desc))
+-    {
+-        integerRegisters[32] = (u64)desc.FaultPC;
+-
+-        ARM_RestoreContext(integerRegisters);
+-    }
+-
+-    HandleFault(ctx->pc.x, ctx->lr.x, ctx->fp.x, ctx->far.x, ctx->error_desc);
+-}
+-
+-}
++// no fastmem on Switch: every access goes through the read/write functions
+ 
+ #elif defined(_WIN32)
+ 
+@@ -289,9 +249,7 @@ bool ARMJIT_Memory::MapIntoRange(u32 addr, u32 num, u32 offset, u32 size) noexce
+ 
+     u8* dst = (u8*)(num == 0 ? FastMem9Start : FastMem7Start) + addr;
+ #ifdef __SWITCH__
+-    Result r = (svcMapProcessMemory(dst, envGetOwnProcessHandle(),
+-        (u64)(MemoryBaseCodeMem + offset), size));
+-    return R_SUCCEEDED(r);
++    return false;
+ #elif defined(_WIN32)
+     uintptr_t uintptrDst = reinterpret_cast<uintptr_t>(dst);
+     for (auto it = VirtmemPlaceholders.begin(); it != VirtmemPlaceholders.end(); it++)
+@@ -347,9 +305,7 @@ bool ARMJIT_Memory::UnmapFromRange(u32 addr, u32 num, u32 offset, u32 size) noex
+ 
+     u8* dst = (u8*)(num == 0 ? FastMem9Start : FastMem7Start) + addr;
+ #ifdef __SWITCH__
+-    Result r = svcUnmapProcessMemory(dst, envGetOwnProcessHandle(),
+-        (u64)(MemoryBaseCodeMem + offset), size);
+-    return R_SUCCEEDED(r);
++    return false;
+ #elif defined(_WIN32)
+     if (!UnmapViewOfFileEx(dst, MEM_PRESERVE_PLACEHOLDER))
+     {
+@@ -462,7 +418,7 @@ void ARMJIT_Memory::Mapping::Unmap(int region, melonDS::NDS& nds) noexcept
+             {
+                 u32 segmentSize = offset - segmentOffset;
+                 Log(LogLevel::Debug, "unmapping %x %x %x %x\n", Addr + segmentOffset, Num, segmentOffset + LocalOffset + OffsetsPerRegion[region], segmentSize);
+-                bool success = memory.UnmapFromRange(Addr + segmentOffset, Num, segmentOffset + LocalOffset + OffsetsPerRegion[region], segmentSize);
++                bool success = nds.JIT.Memory.UnmapFromRange(Addr + segmentOffset, Num, segmentOffset + LocalOffset + OffsetsPerRegion[region], segmentSize);
+                 assert(success);
+             }
+ #endif
+@@ -738,12 +694,17 @@ bool ARMJIT_Memory::MapAtAddress(u32 addr) noexcept
+     return true;
+ }
+ 
++#ifdef __SWITCH__
++u32 ARMJIT_Memory::PageSize = RegularPageSize;
++u32 ARMJIT_Memory::PageShift = 12;
++#else
+ u32 ARMJIT_Memory::PageSize = 0;
+ u32 ARMJIT_Memory::PageShift = 0;
++#endif
+ 
+ bool ARMJIT_Memory::IsFastMemSupported()
+ {
+-#if defined(__APPLE__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__OpenBSD__) || defined(__SWITCH__)
+     return false;
+ #else
+     static bool initialised = false;
+@@ -767,6 +728,10 @@ bool ARMJIT_Memory::IsFastMemSupported()
+ #endif
+ }
+ 
++#ifdef __SWITCH__
++void ARMJIT_Memory::RegisterFaultHandler() {}
++void ARMJIT_Memory::UnregisterFaultHandler() {}
++#else
+ void ARMJIT_Memory::RegisterFaultHandler()
+ {
+ #ifdef _WIN32
+@@ -817,6 +782,7 @@ void ARMJIT_Memory::UnregisterFaultHandler()
+ #endif
+ #endif
+ }
++#endif
+ 
+ bool ARMJIT_Memory::FaultHandler(FaultDescription& faultDesc, melonDS::NDS& nds)
+ {
+@@ -846,27 +812,9 @@ ARMJIT_Memory::ARMJIT_Memory(melonDS::NDS& nds) : NDS(nds)
+     ARMJIT_Global::Init();
+ #if defined(__SWITCH__)
+     MemoryBase = (u8*)aligned_alloc(0x1000, MemoryTotalSize);
+-    virtmemLock();
+-    MemoryBaseCodeMem = (u8*)virtmemFindCodeMemory(MemoryTotalSize, 0x1000);
+-
+-    bool succeded = R_SUCCEEDED(svcMapProcessCodeMemory(envGetOwnProcessHandle(), (u64)MemoryBaseCodeMem,
+-        (u64)MemoryBase, MemoryTotalSize));
+-    assert(succeded);
+-    succeded = R_SUCCEEDED(svcSetProcessMemoryPermission(envGetOwnProcessHandle(), (u64)MemoryBaseCodeMem,
+-        MemoryTotalSize, Perm_Rw));
+-    assert(succeded);
+-
+-    // 8 GB of address space, just don't ask...
+-    FastMem9Start = virtmemFindAslr(AddrSpaceSize, 0x1000);
+-    assert(FastMem9Start);
+-    FastMem7Start = virtmemFindAslr(AddrSpaceSize, 0x1000);
+-    assert(FastMem7Start);
+-
+-    FastMem9Reservation = virtmemAddReservation(FastMem9Start, AddrSpaceSize);
+-    FastMem7Reservation = virtmemAddReservation(FastMem7Start, AddrSpaceSize);
+-    virtmemUnlock();
+-
+-    u8* basePtr = MemoryBaseCodeMem;
++    if (!MemoryBase)
++        abort();
++    memset(MemoryBase, 0, MemoryTotalSize);
+ #elif defined(_WIN32)
+     if (virtualAlloc2Ptr)
+     {
+@@ -930,18 +878,6 @@ ARMJIT_Memory::ARMJIT_Memory(melonDS::NDS& nds) : NDS(nds)
+ ARMJIT_Memory::~ARMJIT_Memory() noexcept
+ {
+ #if defined(__SWITCH__)
+-    virtmemLock();
+-    if (FastMem9Reservation)
+-        virtmemRemoveReservation(FastMem9Reservation);
+-
+-    if (FastMem7Reservation)
+-        virtmemRemoveReservation(FastMem7Reservation);
+-
+-    FastMem9Reservation = nullptr;
+-    FastMem7Reservation = nullptr;
+-    virtmemUnlock();
+-
+-    svcUnmapProcessCodeMemory(envGetOwnProcessHandle(), (u64)MemoryBaseCodeMem, (u64)MemoryBase, MemoryTotalSize);
+     free(MemoryBase);
+     MemoryBase = nullptr;
+ #elif defined(_WIN32)
+diff --git a/src/ARMJIT_Memory.h b/src/ARMJIT_Memory.h
+index 4bf660e1..ee97628b 100644
+--- a/src/ARMJIT_Memory.h
++++ b/src/ARMJIT_Memory.h
+@@ -173,8 +173,6 @@ private:
+     u8* MemoryBase = nullptr;
+ 
+ #if defined(__SWITCH__)
+-    VirtmemReservation* FastMem9Reservation, *FastMem7Reservation;
+-    u8* MemoryBaseCodeMem;
+ #elif defined(_WIN32)
+     struct VirtmemPlaceholder
+     {
+diff --git a/src/dolphin/Arm64Emitter.cpp b/src/dolphin/Arm64Emitter.cpp
+index c42d4d44..e682f3db 100644
+--- a/src/dolphin/Arm64Emitter.cpp
++++ b/src/dolphin/Arm64Emitter.cpp
+@@ -2,6 +2,11 @@
+ // Licensed under GPLv2+
+ // Refer to the license.txt file included.
+ 
++#ifdef __SWITCH2__
++#include <kaihen.h>
++#endif
++#include <algorithm>
++#include <cstdlib>
+ #include <algorithm>
+ #include <array>
+ #include <cinttypes>
+@@ -393,7 +398,18 @@ void ARM64XEmitter::FlushIcacheSection(u8* start, u8* end)
+   if (start == end)
+     return;
+ 
+-#if defined(__APPLE__)
++#if defined(__SWITCH2__)
++  // code is staged in the rw view, RO copies it to the rx view in whole lines
++  u64 rx = (u64)jitGetRxAddr(&m_jit);
++  u64 first = ((u64)start - rx) & ~(u64)63;
++  u64 last = std::min<u64>(((u64)end - rx + 63) & ~(u64)63, m_jit.size);
++  KaihenJitRange range = {first, last - first};
++  if (R_FAILED(kaihenJitPublishRanges(&m_jit, &range, 1)))
++    abort();
++#elif defined(__SWITCH__)
++  armDCacheFlush(m_rwbase + (start - m_rxbase), end - start);
++  armICacheInvalidate(start, end - start);
++#elif defined(__APPLE__)
+   // Header file says this is equivalent to: sys_icache_invalidate(start, end - start);
+   sys_cache_control(kCacheFunctionPrepareForExecution, start, end - start);
+ #elif defined(_WIN32)
+diff --git a/src/dolphin/Arm64Emitter.h b/src/dolphin/Arm64Emitter.h
+index 0fe4c919..c1df19c3 100644
+--- a/src/dolphin/Arm64Emitter.h
++++ b/src/dolphin/Arm64Emitter.h
+@@ -4,6 +4,9 @@
+ 
+ #pragma once
+ 
++#ifdef __SWITCH__
++#include <switch.h>
++#endif
+ #include <cstring>
+ #include <functional>
+ #include <stdint.h>
+@@ -534,6 +537,9 @@ private:
+   void EncodeLoadStoreUnscaled(u32 size, u32 op, ARM64Reg Rt, ARM64Reg Rn, s32 imm);
+ 
+ protected:
++#ifdef __SWITCH__
++  Jit m_jit {};
++#endif
+   // TODO: make this less ugly
+   // used for Switch where memory is executable and writeable and different addresses
+   // we need to take this for relative addressing in account

@@ -17,7 +17,8 @@ together open a small pause menu, and Exit Game brings you back to Zeton.
 - in-game menu: Resume, Save Game, Load Game (10 slots), Restart, Exit Game
 - "Continue where you left off": the game is saved when you quit and picks up there next time
 - hotkeys for save, load and 2x speed
-- sharp upscaling for 2D systems, higher resolution for N64 and PlayStation
+- even, sharp pixels for 2D systems, higher resolution for N64 and PlayStation
+- DS with three screen layouts, switched with one button
 - N64 on Switch 2 drawn with Vulkan (parallel-RDP)
 - detached Joy-Con for two players
 - save sync between two consoles, over Wi-Fi or directly
@@ -44,7 +45,7 @@ You need a Switch running homebrew (Atmosphère), or a Switch 2 with kaiHEN.
 | PlayStation                          | `psx`             | pcsx_rearmed                                         |
 | Nintendo 64                          | `n64`             | mupen64plus_next                                     |
 | Arcade                               | `arcade`          | fbneo                                                |
-| DS                                   | `nds`             | RetroArch's own cores, from `sdmc:/retroarch/cores/` |
+| DS                                   | `nds`             | melonds (melonDS DS)                                 |
 
 Common other folder names work too, like `genesis`, `megadrive`, `famicom` or `sfc`.
 The ROMs folder and each system's folder can be changed in settings. Systems without a Zeton core
@@ -62,6 +63,7 @@ Switch 2. File names have to match exactly, in lower case.
 | PC Engine CD        | `syscard3.pce`                                                        | for CD games                                       |
 | Famicom Disk System | `disksys.rom`                                                         | for `.fds` games                                   |
 | Game Boy Advance    | `gba_bios.bin`                                                        | no, optional                                       |
+| DS                  | none, the core has its own                                            | no                                                 |
 | Neo Geo (arcade)    | `neogeo.zip`, next to the games in `roms/arcade/`                     | for Neo Geo games                                  |
 
 Arcade games have to be FBNeo sets, zipped and named the FBNeo way (`sf2.zip`, `mslug.zip`).
@@ -127,6 +129,20 @@ Held sideways with SL and SR on top, a lone Joy-Con plays like this:
 - **PlayStation:** there is no L2 or R2.
 
 Many NES games read Start and Select from player 1 only, as on the real console.
+
+### DS
+
+| On the DS           |                                                              |
+| ------------------- | ------------------------------------------------------------ |
+| D-pad or left stick | D-pad                                                        |
+| touch screen        | the DS touch screen                                          |
+| right stick, ZR     | move a pointer on the touch screen, ZR touches               |
+| R3 (right stick in) | next screen layout                                           |
+| ZL and Y            | close / open the lid                                         |
+
+R3 goes through three layouts: the screens side by side, then turned for holding the console
+upright with its left side up, like a book, then one above the other. Side by side is the first
+one; the layout you chose last is kept for every game. The pause menu stays the normal way round.
 
 ### Save sync
 

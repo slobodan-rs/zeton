@@ -34,6 +34,8 @@ case "$TARGET" in
   *) echo "usage: $0 [switch1|switch2] [core...]"; exit 1 ;;
 esac
 WANT=("$@")
+# DS: CMake, pinned to melonDS DS 1.4.0; see melonds/build.sh
+CORES+=("melonds|https://github.com/JesseTG/melonds-ds|.|bash /work/melonds/build.sh $TARGET|build-$TARGET/melonds.a|f394adbacb5722ee97c1b37c8064da9a25818310")
 
 # extra make flags per target; a core that gets them builds in a tree of its own
 declare -A TARGET_FLAGS=()
@@ -69,14 +71,18 @@ git -C "$RA" clean -fdq -e "*.o" -e "*.d" -e "*.a"
 for p in "$HERE"/patches/*.patch; do git -C "$RA" apply "$p"; done
 
 for entry in "${CORES[@]}"; do
-  IFS='|' read -r name repo sub cmd lib <<<"$entry"
+  IFS='|' read -r name repo sub cmd lib pin <<<"$entry"
   if ((${#WANT[@]})) && [[ ! " ${WANT[*]} " == *" $name "* ]]; then continue; fi
   echo ">> $name"
   tree="$name"
   flags="${TARGET_FLAGS[$name]:-}"
   [[ -n "$flags" ]] && tree="$name-$TARGET"
   dir="$HERE/src/cores/$tree"
+  [[ "$name" == melonds ]] && dir="$HERE/src/cores/melondsds"
   [[ -d "$dir/.git" ]] || git clone --depth 1 --recurse-submodules --shallow-submodules "$repo" "$dir"
+  if [[ -n "${pin:-}" && "$(git -C "$dir" rev-parse HEAD)" != "$pin" ]]; then
+    git -C "$dir" fetch -q --depth 1 origin "$pin" && git -C "$dir" checkout -q "$pin"
+  fi
   for p in "$HERE/patches/cores/$name"/*.patch; do
     [[ -e "$p" ]] || continue
     git -C "$dir" apply --reverse --check "$p" 2>/dev/null || git -C "$dir" apply "$p"
@@ -84,8 +90,8 @@ for entry in "${CORES[@]}"; do
   log="$HERE/logs/$TARGET-$name.log"
   # make doesn't notice a new libretro_libnx.a, so drop the old binary
   if ! run "set -e
-      cd src/cores/$tree/$sub && $cmd $flags && cd /work
-      cp src/cores/$tree/$sub/$lib src/$RA_NAME/$RA_LIB
+      cd ${dir#$HERE/}/$sub && $cmd $flags && cd /work
+      cp ${dir#$HERE/}/$sub/$lib src/$RA_NAME/$RA_LIB
       rm -f src/$RA_NAME/$RA_BIN.elf src/$RA_NAME/$RA_BIN.nro src/$RA_NAME/$RA_BIN.nacp
       make -C src/$RA_NAME $RA_MK -j\$(nproc)
       cp src/$RA_NAME/$RA_BIN.nro out/$TARGET/${name}_libretro_libnx.nro" >"$log" 2>&1; then

@@ -32,6 +32,8 @@ sources() { # $1 = file
     for d in "$CORES"/src/cores/*/; do
       echo "$(basename "$d") $(git -C "$d" remote get-url origin) $(git -C "$d" rev-parse HEAD)"
     done
+    m="$CORES/src/cores/melondsds/build-switch1/_deps/melonds-src"
+    [[ -d "$m" ]] && echo "melonDS (inside melondsds) $(git -C "$m" remote get-url origin) $(git -C "$m" rev-parse HEAD), with cores/melonds/melonDS.patch"
   } > "$1"
 }
 

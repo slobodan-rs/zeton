@@ -2,7 +2,7 @@
 
 RetroArch 1.22.2 (pinned in `build-cores.sh`), patched and linked with one libretro core per .nro:
 fceumm, snes9x, gambatte, mgba, genesis_plus_gx, mednafen_pce_fast, pcsx_rearmed,
-mupen64plus_next, fbneo. Fixes a core needs go in `patches/cores/<core>/`.
+mupen64plus_next, fbneo, melonds. Fixes a core needs go in `patches/cores/<core>/`.
 
 ```
 ./build-cores.sh switch1                # all cores, cores/out/switch1/
@@ -13,6 +13,20 @@ Sources are cloned into `src/` and build logs go to `logs/<target>-<core>.log`. 
 are built with `platform=libnx` for both consoles. RetroArch itself is built per console:
 `Makefile.libnx` for Switch 1 and `Makefile.libounce HAVE_DYNAMIC=0` (OunceVK) for Switch 2, in a
 separate worktree (`src/RetroArch-switch2`) because both build in-tree.
+
+## DS (melonds)
+
+melonDS DS 1.4.0 builds with CMake, so `melonds/build.sh` does it: it fetches melonDS DS's own
+dependencies, applies `melonds/melonDS.patch` to melonDS itself and makes one object with only
+the `retro_*` functions visible, which is linked into RetroArch like the other cores. The changes
+to melonDS DS are in `patches/cores/melonds/`. Together they give:
+
+- the JIT, on the Switch's code memory (Switch 1) or through kaiHEN (Switch 2)
+- emulation threads on CPU cores 1 and 2
+- three layouts on R3 (top-bottom, left-right, turned), the last one kept in
+  `system/melonDS DS/screen_layout.txt`, and no on-screen layout text
+- the left stick as a second d-pad
+- no pcap, which the Switch doesn't have
 
 ## The patch
 

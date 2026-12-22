@@ -1,0 +1,378 @@
+diff --git a/src/libretro/CMakeLists.txt b/src/libretro/CMakeLists.txt
+index d8b1062..61afca3 100644
+--- a/src/libretro/CMakeLists.txt
++++ b/src/libretro/CMakeLists.txt
+@@ -250,7 +250,7 @@ if (JIT_ENABLED IN_LIST MELONDS_CORE_INTERFACE_DEFINITIONS)
+     # would let the two disagree and change melonDS::NDS's layout underneath us.
+     target_compile_definitions(melondsds_libretro PUBLIC HAVE_JIT ENABLE_JIT)
+ 
+-    if (NOT APPLE)
++    if (NOT APPLE AND NOT NINTENDO_SWITCH)
+         target_compile_definitions(melondsds_libretro PUBLIC HAVE_JIT_FASTMEM)
+         # melonDS doesn't support FastMem on macOS
+     endif ()
+diff --git a/src/libretro/config/config.cpp b/src/libretro/config/config.cpp
+index 641ce91..0c36826 100644
+--- a/src/libretro/config/config.cpp
++++ b/src/libretro/config/config.cpp
+@@ -50,7 +50,9 @@
+ #include <SPI_Firmware.h>
+ #include <FreeBIOS.h>
+ #include <file/config_file.h>
++#ifdef HAVE_NETWORKING_DIRECT_MODE
+ #include <Net_PCap.h>
++#endif
+ 
+ #include "config/constants.hpp"
+ #include "config/definitions.hpp"
+@@ -375,13 +377,6 @@ void MelonDsDs::config::ParseOsdOptions(CoreConfig& config) noexcept {
+         config.SetShowBiosWarnings(true);
+     }
+ 
+-    if (optional<bool> value = ParseBoolean(get_variable(osd::CURRENT_LAYOUT))) {
+-        config.SetShowCurrentLayout(*value);
+-    } else {
+-        retro::warn("Failed to get value for {}; defaulting to {}", CURRENT_LAYOUT, values::ENABLED);
+-        config.SetShowCurrentLayout(true);
+-    }
+-
+     if (optional<bool> value = MelonDsDs::ParseBoolean(get_variable(osd::LID_STATE))) {
+         config.SetShowLidState(*value);
+     } else {
+diff --git a/src/libretro/config/config.hpp b/src/libretro/config/config.hpp
+index 20c526d..f8742dd 100644
+--- a/src/libretro/config/config.hpp
++++ b/src/libretro/config/config.hpp
+@@ -181,8 +181,6 @@ namespace MelonDsDs {
+         [[nodiscard]] bool ShowBiosWarnings() const noexcept { return showBiosWarnings; }
+         void SetShowBiosWarnings(bool show) noexcept { showBiosWarnings = show; }
+ 
+-        [[nodiscard]] bool ShowCurrentLayout() const noexcept { return showCurrentLayout; }
+-        void SetShowCurrentLayout(bool show) noexcept { showCurrentLayout = show; }
+ 
+         [[nodiscard]] bool ShowSensorReading() const noexcept { return _showSensorReading; }
+         void SetShowSensorReading(bool show) noexcept { _showSensorReading = show; }
+@@ -490,7 +488,6 @@ namespace MelonDsDs {
+         bool showMicState = true;
+         bool showCameraState = true;
+         bool showBiosWarnings = true;
+-        bool showCurrentLayout = true;
+         bool showLidState = false;
+         bool _showSensorReading = false;
+         bool showBrightnessState = false;
+diff --git a/src/libretro/config/constants.hpp b/src/libretro/config/constants.hpp
+index e51359f..50649af 100644
+--- a/src/libretro/config/constants.hpp
++++ b/src/libretro/config/constants.hpp
+@@ -84,7 +84,6 @@ namespace MelonDsDs::config {
+         static constexpr const char *const MIC_STATE = "melonds_show_mic_state";
+         static constexpr const char *const CAMERA_STATE = "melonds_show_camera_state";
+         static constexpr const char *const BIOS_WARNINGS = "melonds_show_bios_warnings";
+-        static constexpr const char *const CURRENT_LAYOUT = "melonds_show_current_layout";
+         static constexpr const char *const LID_STATE = "melonds_show_lid_state";
+         static constexpr const char *const SENSOR_READING = "melonds_show_sensor_reading";
+         static constexpr const char *const BRIGHTNESS_STATE = "melonds_show_brightness_state";
+diff --git a/src/libretro/config/definitions.hpp b/src/libretro/config/definitions.hpp
+index 8f0f52d..1e67089 100644
+--- a/src/libretro/config/definitions.hpp
++++ b/src/libretro/config/definitions.hpp
+@@ -136,7 +136,6 @@ namespace MelonDsDs::config::definitions {
+ 
+         ShowUnsupportedFeatures,
+         ShowBiosWarnings,
+-        ShowCurrentLayout,
+         ShowMicState,
+         ShowCameraState,
+         ShowLidState,
+diff --git a/src/libretro/config/definitions/osd.hpp b/src/libretro/config/definitions/osd.hpp
+index 1939619..d09c71c 100644
+--- a/src/libretro/config/definitions/osd.hpp
++++ b/src/libretro/config/definitions/osd.hpp
+@@ -56,21 +56,6 @@ namespace MelonDsDs::config::definitions {
+         MelonDsDs::config::values::ENABLED
+     };
+ 
+-    constexpr retro_core_option_v2_definition ShowCurrentLayout {
+-        config::osd::CURRENT_LAYOUT,
+-        "Show Screen Layout",
+-        nullptr,
+-        "Enable to show which screen layout within the configured sequence is active.",
+-        nullptr,
+-        config::osd::CATEGORY,
+-        {
+-            {MelonDsDs::config::values::ENABLED, nullptr},
+-            {MelonDsDs::config::values::DISABLED, nullptr},
+-            {nullptr, nullptr},
+-        },
+-        MelonDsDs::config::values::ENABLED
+-    };
+-
+     constexpr retro_core_option_v2_definition ShowMicState {
+         config::osd::MIC_STATE,
+         "Show Host Microphone State",
+@@ -158,7 +143,6 @@ namespace MelonDsDs::config::definitions {
+     constexpr std::initializer_list<retro_core_option_v2_definition> OsdOptionDefinitions {
+         ShowUnsupportedFeatures,
+         ShowBiosWarnings,
+-        ShowCurrentLayout,
+         ShowMicState,
+         ShowCameraState,
+         ShowLidState,
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index df32f07..02b85ee 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -631,6 +631,7 @@ bool MelonDsDs::CoreState::LoadGame(unsigned type, std::span<const retro_game_in
+         ParseConfig(Config);
+         _optionVisibility.Update();
+     }
++    _screenLayout.LoadLayoutIndex();
+     ApplyConfig(Config);
+ 
+     _syncClock = Config.StartTimeMode() == StartTimeMode::Sync;
+diff --git a/src/libretro/core/tasks.cpp b/src/libretro/core/tasks.cpp
+index 87bfa2a..9b91f50 100644
+--- a/src/libretro/core/tasks.cpp
++++ b/src/libretro/core/tasks.cpp
+@@ -414,16 +414,6 @@ retro::task::TaskSpec MelonDsDs::CoreState::OnScreenDisplayTask() noexcept {
+                 // (kind of like a blinking "recording" light)
+             }
+ 
+-            if (Config.ShowCurrentLayout()) {
+-                fmt::format_to(
+-                    inserter,
+-                    "{}Layout {}/{}",
+-                    buf.size() == 0 ? "" : OSD_DELIMITER,
+-                    _screenLayout.LayoutIndex() + 1,
+-                    _screenLayout.NumberOfLayouts()
+-                );
+-            }
+-
+             if (Config.ShowLidState() && nds.IsLidClosed()) {
+                 fmt::format_to(
+                     inserter,
+@@ -457,11 +447,10 @@ retro::task::TaskSpec MelonDsDs::CoreState::OnScreenDisplayTask() noexcept {
+                 }
+             }
+ 
+-            // fmt::format_to does not append a null terminator
+-            buf.push_back('\0');
+-
+-
+             if (buf.size() > 0) {
++                // fmt::format_to does not append a null terminator
++                buf.push_back('\0');
++
+                 retro_message_ext message {
+                     .msg = buf.data(),
+                     .duration = 60,
+diff --git a/src/libretro/format.cpp b/src/libretro/format.cpp
+index 78ab324..fbd9f20 100644
+--- a/src/libretro/format.cpp
++++ b/src/libretro/format.cpp
+@@ -81,6 +81,7 @@ auto fmt::formatter<MelonDsDs::FormattedGLEnum>::format(MelonDsDs::FormattedGLEn
+ }
+ #endif
+ 
++#ifdef HAVE_NETWORKING_DIRECT_MODE
+ auto fmt::formatter<MelonDsDs::FormattedPCapFlags>::format(MelonDsDs::FormattedPCapFlags e, format_context& ctx) const -> decltype(ctx.out()) {
+     auto flags = static_cast<uint32_t>(e);
+ 
+@@ -118,6 +119,7 @@ auto fmt::formatter<MelonDsDs::FormattedPCapFlags>::format(MelonDsDs::FormattedP
+ 
+     return formatter<decltype(flagNames)>::format(flagNames, ctx);
+ }
++#endif
+ 
+ auto fmt::formatter<MelonDsDs::BiosType>::format(MelonDsDs::BiosType c, format_context& ctx) const -> decltype(ctx.out()) {
+     string_view name = "unknown";
+diff --git a/src/libretro/input/input.cpp b/src/libretro/input/input.cpp
+index 0b0b101..a599586 100644
+--- a/src/libretro/input/input.cpp
++++ b/src/libretro/input/input.cpp
+@@ -108,6 +108,15 @@ void InputState::Update(const CoreConfig& config, const ScreenLayoutData& layout
+     InputPollResult pollResult;
+ 
+     pollResult.JoypadButtons = retro::joypad_state(0);
++
++    // The left stick is a second d-pad; the frontend's own mapping is off once a core reads a stick
++    const glm::i16vec2 stick = retro::analog_state(0, RETRO_DEVICE_INDEX_ANALOG_LEFT);
++    constexpr int16_t threshold = 0x4000;
++    if (stick.x < -threshold) pollResult.JoypadButtons |= 1 << RETRO_DEVICE_ID_JOYPAD_LEFT;
++    if (stick.x > threshold) pollResult.JoypadButtons |= 1 << RETRO_DEVICE_ID_JOYPAD_RIGHT;
++    if (stick.y < -threshold) pollResult.JoypadButtons |= 1 << RETRO_DEVICE_ID_JOYPAD_UP;
++    if (stick.y > threshold) pollResult.JoypadButtons |= 1 << RETRO_DEVICE_ID_JOYPAD_DOWN;
++
+     if (_touchMode == TouchMode::Joystick || _touchMode == TouchMode::Auto) {
+         // We don't yet know if the player is using the touch screen with a joypad or a pointer,
+         // so if the touch mode is Auto then we need to check both.
+diff --git a/src/libretro/input/joypad.cpp b/src/libretro/input/joypad.cpp
+index fabccaa..c934257 100644
+--- a/src/libretro/input/joypad.cpp
++++ b/src/libretro/input/joypad.cpp
+@@ -140,6 +140,7 @@ void JoypadState::Apply(ScreenLayoutData& layout) const noexcept {
+         // If the "cycle screen layout" button was just pressed (and is not being held)...
+ 
+         layout.NextLayout(); // ...update the screen layout to the next in the sequence.
++        if (layout.NumberOfLayouts() > 1) layout.SaveLayoutIndex();
+         retro::debug("Switched to screen layout {} of {} ({})", layout.LayoutIndex() + 1, layout.NumberOfLayouts(), layout.Layout());
+         // Add 1 to the index because we present the layout index as 1-based to the user.
+     }
+diff --git a/src/libretro/net/net.cpp b/src/libretro/net/net.cpp
+index 0bc67e8..bba346e 100644
+--- a/src/libretro/net/net.cpp
++++ b/src/libretro/net/net.cpp
+@@ -125,16 +125,15 @@ int MelonDsDs::NetState::RecvPacket(u8* data) noexcept
+     return _net.RecvPacket(data, 0);
+ }
+ 
++#ifdef HAVE_NETWORKING_DIRECT_MODE
+ vector<melonDS::AdapterData> MelonDsDs::NetState::GetAdapters() const noexcept
+ {
+     ZoneScopedN(TracyFunction);
+ 
+-#ifdef HAVE_NETWORKING_DIRECT_MODE
+     if (_pcap)
+     {
+         return _pcap->GetAdapters();
+     }
+-#endif
+ 
+     return {};
+ }
+@@ -151,6 +150,8 @@ bool operator==(const melonDS::AdapterData& lhs, const melonDS::AdapterData& rhs
+     ;
+ }
+ 
++#endif
++
+ void MelonDsDs::NetState::Apply(const CoreConfig& config) noexcept
+ {
+     ZoneScopedN(TracyFunction);
+diff --git a/src/libretro/net/net.hpp b/src/libretro/net/net.hpp
+index e61880e..754afb4 100644
+--- a/src/libretro/net/net.hpp
++++ b/src/libretro/net/net.hpp
+@@ -48,7 +48,9 @@ namespace MelonDsDs
+ 
+         int SendPacket(std::span<std::byte> data) noexcept;
+         int RecvPacket(melonDS::u8* data) noexcept;
++#ifdef HAVE_NETWORKING_DIRECT_MODE
+         [[nodiscard]] std::vector<melonDS::AdapterData> GetAdapters() const noexcept;
++#endif
+         void Apply(const CoreConfig& config) noexcept;
+         [[nodiscard]] NetworkMode GetNetworkMode() const noexcept;
+     private:
+diff --git a/src/libretro/platform/thread.cpp b/src/libretro/platform/thread.cpp
+index e116538..a495cce 100644
+--- a/src/libretro/platform/thread.cpp
++++ b/src/libretro/platform/thread.cpp
+@@ -20,6 +20,13 @@
+ 
+ #include <utility>
+ 
++#ifdef __SWITCH__
++#include <atomic>
++#define Thread NxThread // clashes with Platform::Thread
++#include <switch.h>
++#undef Thread
++#endif
++
+ using namespace melonDS;
+ using Platform::Thread;
+ struct Platform::Thread {
+@@ -31,6 +38,12 @@ struct ThreadData {
+ 
+ static void function_trampoline(void *param) {
+     auto *data = (ThreadData *) param;
++#ifdef __SWITCH__
++    // libnx puts new threads on the creator's core; move them to cores 1 and 2
++    static std::atomic<int> next {0};
++    int core = 1 + (next++ & 1);
++    svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core);
++#endif
+     data->fn();
+     delete data;
+ }
+diff --git a/src/libretro/screenlayout.cpp b/src/libretro/screenlayout.cpp
+index fb727c9..cb92ac4 100644
+--- a/src/libretro/screenlayout.cpp
++++ b/src/libretro/screenlayout.cpp
+@@ -18,6 +18,8 @@
+ 
+ #include "screenlayout.hpp"
+ 
++#include <cstdio>
++#include <string>
+ #include <array>
+ #include <cmath>
+ 
+@@ -58,6 +60,33 @@ MelonDsDs::ScreenLayoutData::ScreenLayoutData() :
+ MelonDsDs::ScreenLayoutData::~ScreenLayoutData() noexcept {
+ }
+ 
++static std::string LayoutFilePath() {
++    auto dir = retro::get_system_subdirectory();
++    return dir ? std::string(*dir) + "/screen_layout.txt" : std::string();
++}
++
++void MelonDsDs::ScreenLayoutData::LoadLayoutIndex() noexcept {
++    std::string path = LayoutFilePath();
++    FILE* file = path.empty() ? nullptr : fopen(path.c_str(), "r");
++    if (!file) return;
++
++    unsigned number = 0;
++    if (fscanf(file, "%u", &number) == 1 && number >= 1 && number <= config::screen::MAX_SCREEN_LAYOUTS)
++        _layoutIndex = number - 1; // SetLayouts clamps it to the layouts in use
++    fclose(file);
++}
++
++void MelonDsDs::ScreenLayoutData::SaveLayoutIndex() const noexcept {
++    std::string path = LayoutFilePath();
++    FILE* file = path.empty() ? nullptr : fopen(path.c_str(), "w");
++    if (!file) {
++        retro::warn("Couldn't save the screen layout to \"{}\"", path);
++        return;
++    }
++    fprintf(file, "%u\n", _layoutIndex + 1);
++    fclose(file);
++}
++
+ /// For a screen on the left
+ mat3 NorthwestMatrix(unsigned resolutionScale) noexcept {
+     return scale(mat3(1), vec2(resolutionScale));
+@@ -321,7 +350,8 @@ void MelonDsDs::ScreenLayoutData::Update() noexcept {
+     } else if (newOrientation != retro::ScreenOrientation::Normal) {
+         // A rotation to normal orientation may "fail", even though it's the default.
+         // So only log an error if we're trying to rotate to something besides 0 degrees.
+-        retro::set_error_message("Failed to rotate screen.");
++        // (the first try comes before the video driver is up, Run() tries again)
++        retro::warn("Failed to rotate screen.");
+     }
+ 
+     _dirty = false;
+diff --git a/src/libretro/screenlayout.hpp b/src/libretro/screenlayout.hpp
+index 6edc64e..2f70453 100644
+--- a/src/libretro/screenlayout.hpp
++++ b/src/libretro/screenlayout.hpp
+@@ -161,6 +161,11 @@ namespace MelonDsDs {
+         }
+ 
+         unsigned LayoutIndex() const noexcept { return _layoutIndex; }
++
++        /// The layout picked with the hotkey is kept in a small file in the system directory.
++        /// (A core option would rebuild the renderer on every press.)
++        void LoadLayoutIndex() noexcept;
++        void SaveLayoutIndex() const noexcept;
+         unsigned NumberOfLayouts() const noexcept { return _numberOfLayouts; }
+         ScreenLayout Layout() const noexcept { return _layouts[_layoutIndex]; }
+         void SetLayouts(const std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS>& layouts, unsigned numberOfLayouts) noexcept {
+@@ -293,7 +298,7 @@ namespace MelonDsDs {
+         HybridSideScreenDisplay hybridSmallScreenLayout;
+         unsigned hybridRatio;
+ 
+-        unsigned _layoutIndex;
++        unsigned _layoutIndex = 1; // the second one, Left/Right by default
+         unsigned _numberOfLayouts;
+         std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS> _layouts;
+ 

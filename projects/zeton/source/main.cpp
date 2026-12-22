@@ -713,12 +713,13 @@ static const std::map<std::string, std::array<const char*, L_COUNT - 1>> TR = {
     {"Show FPS", {"Прикажи FPS", "Показывать FPS", "Mostra FPS", "Afficher les FPS", "Mostrar FPS"}},
     {"Frames per second in the corner while playing", {"Број сличица у секунди у углу током игре", "Кадры в секунду в углу во время игры", "Fotogrammi al secondo nell'angolo durante il gioco", "Images par seconde dans le coin pendant le jeu", "Fotogramas por segundo en la esquina durante el juego"}},
     {"Upscaling", {"Увећање", "Масштабирование", "Upscaling", "Mise à l'échelle", "Escalado"}},
+    {"Even pixels", {"Једнаки пиксели", "Ровные пиксели", "Pixel uniformi", "Pixels réguliers", "Píxeles uniformes"}},
+    {"All pixels the same size, no shimmer when moving", {"Сви пиксели исте величине, без треперења у покрету", "Все пиксели одного размера, без мерцания в движении", "Pixel tutti uguali, senza sfarfallio in movimento", "Pixels tous de même taille, sans scintillement en mouvement", "Todos los píxeles iguales, sin parpadeo en movimiento"}},
+    {"Original resolution", {"Оригинална резолуција", "Исходное разрешение", "Risoluzione originale", "Résolution d'origine", "Resolución original"}},
+    {"3D drawn at", {"3D се црта у", "3D рисуется в", "3D disegnato a", "3D affichée en", "3D dibujado a"}},
+    {"instead of", {"уместо", "вместо", "invece di", "au lieu de", "en vez de"}},
     {"Recommended", {"Препоручено", "Рекомендуется", "Consigliato", "Recommandé", "Recomendado"}},
     {"Default", {"Подразумевано", "По умолчанию", "Predefinito", "Par défaut", "Predeterminado"}},
-    {"As the emulator draws it", {"Како га емулатор исцрта", "Как рисует эмулятор", "Come lo disegna l'emulatore", "Tel que l'émulateur l'affiche", "Tal como lo dibuja el emulador"}},
-    {"Sharp pixels across the whole screen, no blur", {"Оштри пиксели преко целог екрана, без замућења", "Чёткие пиксели на весь экран, без размытия", "Pixel nitidi su tutto lo schermo, senza sfocatura", "Pixels nets sur tout l'écran, sans flou", "Píxeles nítidos en toda la pantalla, sin desenfoque"}},
-    {"sharp, no blur", {"оштро, без замућења", "чётко, без размытия", "nitido, senza sfocatura", "net, sans flou", "nítido, sin desenfoque"}},
-    {"the most this emulator can do", {"највише што овај емулатор може", "максимум для этого эмулятора", "il massimo per questo emulatore", "le maximum de cet émulateur", "lo máximo de este emulador"}},
     {"View", {"Приказ", "Вид", "Vista", "Vue", "Vista"}},
     {"Game list", {"Листа игара", "Список игр", "Elenco giochi", "Liste des jeux", "Lista de juegos"}},
     {"Horizontal", {"Хоризонтално", "Горизонтально", "Orizzontale", "Horizontale", "Horizontal"}},
@@ -847,7 +848,7 @@ static float artAspect(const std::string& sys) {
     static const std::map<std::string, std::pair<float, float>> a = {
         // box, title/screenshot
         {"nes", {.73f, 1.33f}},  {"snes", {1.38f, 1.33f}}, {"n64", {1.38f, 1.33f}}, {"gb", {.9f, 1.11f}},
-        {"gbc", {.9f, 1.11f}},   {"gba", {1.f, 1.5f}},     {"nds", {.88f, .67f}},   {"md", {.71f, 1.33f}},
+        {"gbc", {.9f, 1.11f}},   {"gba", {1.f, 1.5f}},     {"nds", {1.11f, .67f}},  {"md", {.71f, 1.33f}},
         {"sms", {.71f, 1.33f}},  {"gg", {.78f, 1.11f}},    {"pce", {.89f, 1.33f}},  {"psx", {1.f, 1.33f}},
         {"arcade", {.72f, 1.33f}},
     };
@@ -951,8 +952,15 @@ static void loadArtInto(Art& a, const Game& g, const std::string& file) {
     std::string base = g.file.substr(0, g.file.find_last_of('.'));
     std::string dir = std::string(ART_CACHE) + "/" + std::to_string(scraper::getKind()) + "/" + g.sysId;
     std::string cardPath = dir + "/" + base + ".card.png", backPath = dir + "/" + base + ".back.png";
+    float asp = artAspect(g.sysId);
+    int cw = asp < 1 ? (int)(CARD_PX * asp + .5f) : CARD_PX, ch = asp > 1 ? (int)(CARD_PX / asp + .5f) : CARD_PX;
     if (cacheFresh(cardPath, file) && cacheFresh(backPath, file)) {
         SDL_Surface* card = IMG_Load(cardPath.c_str());
+        // cut for another shape by an older version
+        if (card && (card->w != cw || card->h != ch)) {
+            SDL_FreeSurface(card);
+            card = nullptr;
+        }
         SDL_Surface* back = card ? IMG_Load(backPath.c_str()) : nullptr;
         if (card && back) {
             a.card = artTexture(card);
@@ -969,8 +977,6 @@ static void loadArtInto(Art& a, const Game& g, const std::string& file) {
     SDL_FreeSurface(raw);
     if (!src) return;
 
-    float asp = artAspect(g.sysId);
-    int cw = asp < 1 ? (int)(CARD_PX * asp + .5f) : CARD_PX, ch = asp > 1 ? (int)(CARD_PX / asp + .5f) : CARD_PX;
     SDL_Surface* card = coverScale(src, cw, ch);
     for (int y = 0; y < ch; y++) {
         uint32_t* row = (uint32_t*)((uint8_t*)card->pixels + y * card->pitch);
@@ -1032,34 +1038,18 @@ static void artHousekeeping() {
 
 static std::string selfPath = "sdmc:/switch/zeton.nro";
 
-// what "Upscaling" gives on this screen; matches zeton.c in the cores
+// N64 and PS1: what "Upscaling" does, in plain words; matches zeton.c in the cores
 static std::string upscaleInfo(const System& s) {
-#if defined(ZETON_SWITCH2) || defined(ZETON_PC)
-    int panel = 1080;
-    bool tv = false;
-#else
-    bool tv = appletGetOperationMode() == AppletOperationMode_Console;
-    int panel = tv ? 1080 : 720;
-#endif
+    const char* drawn = s.upscale ? "640×480" : nullptr; // PS1: the most its core has
     if (s.id == "n64") {
-#ifdef ZETON_SWITCH2
-        return s.upscale ? "320×240  ›  1280×960" : "320×240";
+#if defined(ZETON_SWITCH2) || defined(ZETON_PC)
+        drawn = s.upscale ? "1280×960" : nullptr;
 #else
-        if (!s.upscale) return "320×240  ›  640×480";
-        return tv ? "320×240  ›  1440×1080" : "320×240  ›  960×720";
+        drawn = !s.upscale ? "640×480" : appletGetOperationMode() == AppletOperationMode_Console ? "1440×1080" : "960×720";
 #endif
     }
-    if (s.id == "psx") return s.upscale ? std::string("320×240  ›  640×480, ") + tr("the most this emulator can do") : "320×240";
-    static const std::map<std::string, std::pair<int, int>> native = {
-        {"nes", {256, 240}}, {"snes", {256, 224}}, {"gb", {160, 144}}, {"gbc", {160, 144}}, {"gba", {240, 160}},
-        {"md", {320, 224}},  {"sms", {256, 192}},  {"gg", {160, 144}}, {"pce", {256, 240}}};
-    auto it = native.find(s.id);
-    if (it == native.end()) return tr(s.upscale ? "Sharp pixels across the whole screen, no blur" : "As the emulator draws it");
-    float k = (float)panel / it->second.second;
-    if (s.pixelPerfect) k = floorf(k);
-    char buf[64];
-    snprintf(buf, sizeof buf, "%d×%d  ›  ×%.*f", it->second.first, it->second.second, k == floorf(k) ? 0 : 1, k);
-    return s.upscale ? std::string(buf) + ", " + tr("sharp, no blur") : std::string(buf);
+    if (!drawn) return std::string(tr("Original resolution")) + ", 320×240";
+    return std::string(tr("3D drawn at")) + " " + drawn + " " + tr("instead of") + " 320×240";
 }
 
 static bool launch(const Game& g) {
@@ -2495,8 +2485,13 @@ static std::vector<SRow> settingsRows() {
         r.value = tr(s.pixelPerfect ? "Pixel perfect" : "Full height");
         r.act = [&s](int) { s.pixelPerfect = !s.pixelPerfect; cfg.save(); };
         rows.push_back(r);
-        r = SRow{tr("Upscaling"), upscaleInfo(s), ROW_CHOICE};
-        r.value = tr(s.upscale ? "Recommended" : "Default");
+        if (s.id == "n64" || s.id == "psx") {
+            r = SRow{tr("Upscaling"), upscaleInfo(s), ROW_CHOICE};
+            r.value = tr(s.upscale ? "Recommended" : "Default");
+        } else { // 2D: the sharp shader, the resolution stays
+            r = SRow{tr("Even pixels"), tr("All pixels the same size, no shimmer when moving"), ROW_TOGGLE};
+            r.on = s.upscale;
+        }
         r.act = [&s](int) { s.upscale = !s.upscale; cfg.save(); };
         rows.push_back(r);
         r = SRow{tr("Show FPS"), tr("Frames per second in the corner while playing"), ROW_TOGGLE};

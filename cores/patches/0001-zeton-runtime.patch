@@ -263,6 +263,40 @@ index 0c0fc6a..bf5038c 100644
           if (auto_shaders_enable && core_name && *core_name)
           {
              if (video_shader_load_auto_shader_preset(
+diff --git a/input/drivers/switch_input.c b/input/drivers/switch_input.c
+index bd68b82..345d534 100644
+--- a/input/drivers/switch_input.c
++++ b/input/drivers/switch_input.c
+@@ -174,6 +174,7 @@ static void switch_input_poll(void *data)
+       if (sw->touch_state[i])
+       {
+          struct video_viewport vp;
++         int x, y;
+ 
+          sw->touch_previous_x[i]     = sw->touch_x[i];
+          sw->touch_previous_y[i]     = sw->touch_y[i];
+@@ -185,10 +186,19 @@ static void switch_input_poll(void *data)
+          vp.dims                     = 0;
+          vp.full_dims                = 0;
+ 
++         /* the panel reports 1280x720, the output may be 1080p */
++         x = touch_screen_state.touches[i].x;
++         y = touch_screen_state.touches[i].y;
++         if (video_driver_get_viewport_info(&vp) && vp.full_dims)
++         {
++            x = x * VIDEO_SCALE_W(vp.full_dims) / TOUCH_MAX_X;
++            y = y * VIDEO_SCALE_H(vp.full_dims) / TOUCH_MAX_Y;
++         }
++
+          input_driver_translate_coord_viewport_wrap(
+             &vp,
+-            touch_screen_state.touches[i].x,
+-            touch_screen_state.touches[i].y,
++            x,
++            y,
+             &sw->touch_viewport_pos[i],
+             &sw->touch_screen_pos[i]);
+       }
 diff --git a/input/drivers_joypad/switch_joypad.c b/input/drivers_joypad/switch_joypad.c
 index 4124eae..9441cbc 100644
 --- a/input/drivers_joypad/switch_joypad.c
@@ -388,10 +422,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..6da32f4
+index 0000000..90e5a9d
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1427 @@
+@@ -0,0 +1,1434 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -751,7 +785,8 @@ index 0000000..6da32f4
 +   "{\n"
 +   "   gl_Position = global.MVP * Position;\n"
 +   "   vTexel = TexCoord * params.SourceSize.xy;\n"
-+   "   vScale = max(floor(params.OutputSize.xy / params.SourceSize.xy), vec2(1.0));\n"
++   "   bool turned = abs(global.MVP[0][0]) < abs(global.MVP[0][1]);\n"
++   "   vScale = max(floor((turned ? params.OutputSize.yx : params.OutputSize.xy) / params.SourceSize.xy), vec2(1.0));\n"
 +   "}\n"
 +   "#pragma stage fragment\n"
 +   "layout(location = 0) in vec2 vTexel;\n"
@@ -786,7 +821,8 @@ index 0000000..6da32f4
 +   "{\n"
 +   "   gl_Position = MVPMatrix * VertexCoord;\n"
 +   "   vTexel = TexCoord.xy * TextureSize;\n"
-+   "   vScale = max(floor(OutputSize / InputSize), vec2(1.0));\n"
++   "   bool turned = abs(MVPMatrix[0][0]) < abs(MVPMatrix[0][1]);\n"
++   "   vScale = max(floor((turned ? OutputSize.yx : OutputSize) / InputSize), vec2(1.0));\n"
 +   "}\n"
 +   "#elif defined(FRAGMENT)\n"
 +   "VARYING_IN vec2 vTexel;\n"
@@ -924,6 +960,11 @@ index 0000000..6da32f4
 +      { "mupen64plus-43screensize",             "640x480"  },
 +      { "mupen64plus-MultiSampling",            "0"        },
 +      { "pcsx_rearmed_neon_enhancement_enable", "disabled" },
++      /* DS: the right stick's click goes through these */
++      { "melonds_number_of_screen_layouts",     "3"           },
++      { "melonds_screen_layout1",               "top-bottom"  },
++      { "melonds_screen_layout2",               "left-right"  },
++      { "melonds_screen_layout3",               "rotate-left" },
 +   };
 +   size_t i;
 +   if (!zeton_st.active || !key)

@@ -422,10 +422,10 @@ index 5d31b87..8feaf11 100644
     state_manager_push_deferred(&runloop_st->rewind_st, NULL, 0);
 diff --git a/zeton/zeton.c b/zeton/zeton.c
 new file mode 100644
-index 0000000..90e5a9d
+index 0000000..70f0dbe
 --- /dev/null
 +++ b/zeton/zeton.c
-@@ -0,0 +1,1434 @@
+@@ -0,0 +1,1446 @@
 +#include <stdio.h>
 +#include <string.h>
 +#include <math.h>
@@ -702,14 +702,15 @@ index 0000000..90e5a9d
 +   strlcpy(path_config, ZETON_CONFIG, size);
 +}
 +
-+/* N64 and PS1: upscaled by the core, not by a shader */
++/* N64, PS1 and Dreamcast: upscaled by the core, not by a shader */
 +static bool zeton_3d(void)
 +{
 +   struct retro_system_info info;
 +   memset(&info, 0, sizeof(info));
 +   retro_get_system_info(&info);
 +   return    string_is_equal(info.library_name, "Mupen64Plus-Next")
-+          || string_is_equal(info.library_name, "PCSX-ReARMed");
++          || string_is_equal(info.library_name, "PCSX-ReARMed")
++          || string_is_equal(info.library_name, "Flycast");
 +}
 +
 +/* What a lone Joy-Con lacks, by system; SL and SR come in as L and R.
@@ -925,7 +926,8 @@ index 0000000..90e5a9d
 +
 +/* 3D cores' resolution. Switch 2: parallel-RDP at 4x. Switch 1: 3x N64
 + * fills the 720p handheld panel, docked the 1080p TV. PS1: 2x, the most
-+ * the core has */
++ * the core has. Dreamcast: the panel's height on Switch 1 (2x docked, the
++ * GPU has no more), 1080 lines on Switch 2 */
 +static const char *zeton_upscaled(const char *key)
 +{
 +   if (string_is_equal(key, "mupen64plus-43screensize"))
@@ -945,6 +947,15 @@ index 0000000..90e5a9d
 +#endif
 +   if (string_is_equal(key, "pcsx_rearmed_neon_enhancement_enable"))
 +      return "enabled";
++   if (string_is_equal(key, "reicast_internal_resolution"))
++   {
++#ifdef __SWITCH2__
++      return "1440x1080";
++#else
++      return appletGetOperationMode() == AppletOperationMode_Console
++         ? "1280x960" : "960x720";
++#endif
++   }
 +   return NULL;
 +}
 +
@@ -965,6 +976,7 @@ index 0000000..90e5a9d
 +      { "melonds_screen_layout1",               "top-bottom"  },
 +      { "melonds_screen_layout2",               "left-right"  },
 +      { "melonds_screen_layout3",               "rotate-left" },
++      { "reicast_internal_resolution",          "640x480"     },
 +   };
 +   size_t i;
 +   if (!zeton_st.active || !key)

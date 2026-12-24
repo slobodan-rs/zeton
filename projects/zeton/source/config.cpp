@@ -142,6 +142,7 @@ static std::vector<System> defaultSystems() {
         mk("gg",   "Sega Game Gear",                "GG",   0x2D3E8C, "gg,zip,7z", "genesis_plus_gx", "Sega - Game Gear", "game-gear,gamegear"),
         mk("pce",  "PC Engine / TurboGrafx-16",     "PCE",  0xF08A24, "pce,cue,chd,zip,7z", "mednafen_pce_fast,mednafen_pce", "NEC - PC Engine - TurboGrafx 16", "pcengine,tg16,turbografx"),
         mk("psx",  "PlayStation",                   "PS1",  0xB8B8BE, "cue,chd,pbp,m3u,iso", "pcsx_rearmed,swanstation", "Sony - PlayStation", "ps1,playstation"),
+        mk("dc",   "Sega Dreamcast",                "DC",   0xE8571E, "chd,cdi,gdi,m3u", "flycast", "Sega - Dreamcast", "dreamcast"),
         mk("arcade","Arcade (FBNeo)",               "ARC",  0xD4AF37, "zip,7z", "fbneo,mame2003_plus", "FBNeo - Arcade Games", "fbneo,mame"),
     };
     return v;

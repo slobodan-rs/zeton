@@ -1,0 +1,24 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 01152335f..213baf13f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -182,15 +182,14 @@ if(NINTENDO_SWITCH)
+ 		# Its toolchain sets NINTENDO_SWITCH too, so the libnx paths apply
+ 		# except where __SWITCH2__ says otherwise; GL is GLES from the
+ 		# frontend, Vulkan the frontend's device (USE_VULKAN).
+-		add_library(${PROJECT_NAME} SHARED core/emulator.cpp)
++		# Zeton links the core into its RetroArch, as on Switch 1
++		add_library(${PROJECT_NAME} STATIC core/emulator.cpp)
+ 		target_compile_definitions(${PROJECT_NAME} PRIVATE LIBRETRO HAVE_LIBNX HAVE_OIT GLES GLES3 HAVE_OPENGLES HAVE_OPENGLES3)
+ 		# vulkan.hpp's loader tool knows no dlopen here; the frontend gives
+ 		# vkGetInstanceProcAddr
+ 		target_compile_definitions(${PROJECT_NAME} PRIVATE VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL=0)
+-		set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "flycast_libretro${LIBRETRO_SUFFIX}" PREFIX "" SUFFIX ".elf" NO_SONAME TRUE)
+-		# libounce loads a core only if its DT_SONAME is the NRO's file name
+-		target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--version-script,${CMAKE_CURRENT_SOURCE_DIR}/shell/libretro/link.T" "-Wl,-Bsymbolic"
+-			"-Wl,-soname,flycast_libretro${LIBRETRO_SUFFIX}.nro")
++		set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "flycast_libretro_libnx")
++		set(CMAKE_STATIC_LIBRARY_PREFIX "")
+ 	elseif(LIBRETRO)
+ 		add_library(${PROJECT_NAME} STATIC core/emulator.cpp)
+ 		target_compile_definitions(${PROJECT_NAME} PRIVATE LIBRETRO HAVE_LIBNX HAVE_OPENGL HAVE_OIT)

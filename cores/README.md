@@ -2,7 +2,7 @@
 
 RetroArch 1.22.2 (pinned in `build-cores.sh`), patched and linked with one libretro core per .nro:
 fceumm, snes9x, gambatte, mgba, genesis_plus_gx, mednafen_pce_fast, pcsx_rearmed,
-mupen64plus_next, fbneo, melonds. Fixes a core needs go in `patches/cores/<core>/`.
+mupen64plus_next, fbneo, melonds, flycast. Fixes a core needs go in `patches/cores/<core>/`.
 
 ```
 ./build-cores.sh switch1                # all cores, cores/out/switch1/
@@ -50,3 +50,11 @@ cd src/RetroArch && git add -N zeton && git diff > ../../patches/0001-zeton-runt
 ```
 
 The next `build-cores.sh` run resets both trees and applies it again.
+
+## Dreamcast (flycast)
+
+Flycast builds with CMake, so `flycast/build.sh` does it, pinned to one commit. Switch 1 draws
+with OpenGL, Switch 2 with Vulkan on RetroArch's device. Like the DS core it becomes one object
+with only the `retro_*` functions visible; on Switch 1 libretro-common's GL pointers are built
+with `-fcommon` for that. `patches/cores/flycast/` makes the Switch 2 build a static library
+instead of a loadable one. Upscaling sets `reicast_internal_resolution` from `zeton.c`.

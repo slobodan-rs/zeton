@@ -36,6 +36,8 @@ esac
 WANT=("$@")
 # DS: CMake, pinned to melonDS DS 1.4.0; see melonds/build.sh
 CORES+=("melonds|https://github.com/JesseTG/melonds-ds|.|bash /work/melonds/build.sh $TARGET|build-$TARGET/melonds.a|f394adbacb5722ee97c1b37c8064da9a25818310")
+# Dreamcast: CMake, OpenGL on Switch 1, Vulkan on Switch 2; see flycast/build.sh
+CORES+=("flycast|https://github.com/flyinghead/flycast|.|bash /work/flycast/build.sh $TARGET|build-$TARGET/flycast.a|6c97987589022eb883dcdc02c02ed69f1c44d247")
 
 # extra make flags per target; a core that gets them builds in a tree of its own
 declare -A TARGET_FLAGS=()

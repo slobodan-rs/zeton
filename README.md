@@ -17,9 +17,9 @@ together open a small pause menu, and Exit Game brings you back to Zeton.
 - in-game menu: Resume, Save Game, Load Game (10 slots), Restart, Exit Game
 - "Continue where you left off": the game is saved when you quit and picks up there next time
 - hotkeys for save, load and 2x speed
-- even, sharp pixels for 2D systems, higher resolution for N64 and PlayStation
+- even, sharp pixels for 2D systems, higher resolution for N64, PlayStation and Dreamcast
 - DS with three screen layouts, switched with one button
-- N64 on Switch 2 drawn with Vulkan (parallel-RDP)
+- N64 and Dreamcast on Switch 2 drawn with Vulkan
 - detached Joy-Con for two players
 - save sync between two consoles, over Wi-Fi or directly
 - light and dark theme, following the console by default
@@ -46,6 +46,7 @@ You need a Switch running homebrew (Atmosphère), or a Switch 2 with kaiHEN.
 | Nintendo 64                          | `n64`             | mupen64plus_next                                     |
 | Arcade                               | `arcade`          | fbneo                                                |
 | DS                                   | `nds`             | melonds (melonDS DS)                                 |
+| Dreamcast                            | `dc`              | flycast                                              |
 
 Common other folder names work too, like `genesis`, `megadrive`, `famicom` or `sfc`.
 The ROMs folder and each system's folder can be changed in settings. Systems without a Zeton core
@@ -64,6 +65,7 @@ Switch 2. File names have to match exactly, in lower case.
 | Famicom Disk System | `disksys.rom`                                                         | for `.fds` games                                   |
 | Game Boy Advance    | `gba_bios.bin`                                                        | no, optional                                       |
 | DS                  | none, the core has its own                                            | no                                                 |
+| Dreamcast           | `dc/dc_boot.bin`, `dc/dc_flash.bin` (in a `dc` folder)                | no, the core has its own; a few games want the real one |
 | Neo Geo (arcade)    | `neogeo.zip`, next to the games in `roms/arcade/`                     | for Neo Geo games                                  |
 
 Arcade games have to be FBNeo sets, zipped and named the FBNeo way (`sf2.zip`, `mslug.zip`).
@@ -127,6 +129,7 @@ Held sideways with SL and SR on top, a lone Joy-Con plays like this:
 - **N64:** SL is Z and SR is R. The top button is C-up and the left one C-left; hold the stick
   in and the four buttons are the four C buttons. There is no L and no D-pad.
 - **PlayStation:** there is no L2 or R2.
+- **Dreamcast:** there are no triggers.
 
 Many NES games read Start and Select from player 1 only, as on the real console.
 
@@ -143,6 +146,12 @@ Many NES games read Start and Select from player 1 only, as on the real console.
 R3 goes through three layouts: the screens side by side, then turned for holding the console
 upright with its left side up, like a book, then one above the other. Side by side is the first
 one; the layout you chose last is kept for every game. The pause menu stays the normal way round.
+
+### Dreamcast
+
+Games go in `roms/dc/` as `.chd`, `.cdi` or `.gdi` (a `.gdi` with its track files next to it).
+The buttons are where they are on the Dreamcast pad, ZL and ZR are the triggers and + is Start.
+The memory card (VMU) is shared by all games, as on the console, and is synced with the saves.
 
 ### Save sync
 

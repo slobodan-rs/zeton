@@ -480,14 +480,27 @@ static void drawButtonGlyph(int cx, int cy, const char* button) {
     }
     Text* t = text(b, F_S, col::glyphInk);
     if (!t) return;
-    // center the ink, not the text box
-    int gx = t->w / 2, gy = t->h / 2;
-    int minx, maxx, miny, maxy, adv;
-    if (b.size() == 1 && TTF_GlyphMetrics(fonts[F_S], (Uint16)(unsigned char)b[0], &minx, &maxx, &miny, &maxy, &adv) == 0) {
-        gx = (minx + maxx) / 2;
-        gy = TTF_FontAscent(fonts[F_S]) - (miny + maxy) / 2;
+    // center the ink, not the text box; measured from the pixels, as fonts report some glyphs' width wrong (Y)
+    static std::map<std::string, std::pair<int, int>> inkMid;
+    auto it = inkMid.find(b);
+    if (it == inkMid.end()) {
+        std::pair<int, int> m{t->w, t->h};  // doubled
+        SDL_Surface* s = TTF_RenderUTF8_Blended(fonts[F_S], b.c_str(), SDL_Color{255, 255, 255, 255});
+        SDL_Surface* a = s ? SDL_ConvertSurfaceFormat(s, SDL_PIXELFORMAT_ARGB8888, 0) : nullptr;
+        if (a) {
+            int x0 = a->w, x1 = -1, y0 = a->h, y1 = -1;
+            for (int y = 0; y < a->h; y++) {
+                const Uint32* row = (const Uint32*)((const Uint8*)a->pixels + y * a->pitch);
+                for (int x = 0; x < a->w; x++)
+                    if ((row[x] >> 24) > 100) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+            }
+            if (x1 >= 0) m = {x0 + x1 + 1, y0 + y1 + 1};
+        }
+        SDL_FreeSurface(a);
+        SDL_FreeSurface(s);
+        it = inkMid.emplace(b, m).first;
     }
-    SDL_Rect d{cx - gx, cy - gy, t->w, t->h};
+    SDL_Rect d{cx - it->second.first / 2, cy - it->second.second / 2, t->w, t->h};
     SDL_SetTextureAlphaMod(t->tex, 255);
     SDL_RenderCopy(R, t->tex, nullptr, &d);
 }
@@ -850,7 +863,7 @@ static float artAspect(const std::string& sys) {
         {"nes", {.73f, 1.33f}},  {"snes", {1.38f, 1.33f}}, {"n64", {1.38f, 1.33f}}, {"gb", {.9f, 1.11f}},
         {"gbc", {.9f, 1.11f}},   {"gba", {1.f, 1.5f}},     {"nds", {1.11f, .67f}},  {"md", {.71f, 1.33f}},
         {"sms", {.71f, 1.33f}},  {"gg", {.78f, 1.11f}},    {"pce", {.89f, 1.33f}},  {"psx", {1.f, 1.33f}},
-        {"arcade", {.72f, 1.33f}},
+        {"dc", {1.f, 1.33f}},    {"arcade", {.72f, 1.33f}},
     };
     auto it = a.find(sys);
     if (it == a.end()) return 1.f;
@@ -1038,9 +1051,18 @@ static void artHousekeeping() {
 
 static std::string selfPath = "sdmc:/switch/zeton.nro";
 
-// N64 and PS1: what "Upscaling" does, in plain words; matches zeton.c in the cores
+// N64, PS1 and Dreamcast: what "Upscaling" does, in plain words; matches zeton.c in the cores
 static std::string upscaleInfo(const System& s) {
     const char* drawn = s.upscale ? "640×480" : nullptr; // PS1: the most its core has
+    if (s.id == "dc") { // the Dreamcast itself draws at 640×480
+#if defined(ZETON_SWITCH2) || defined(ZETON_PC)
+        const char* up = "1440×1080";
+#else
+        const char* up = appletGetOperationMode() == AppletOperationMode_Console ? "1280×960" : "960×720";
+#endif
+        if (!s.upscale) return std::string(tr("Original resolution")) + ", 640×480";
+        return std::string(tr("3D drawn at")) + " " + up + " " + tr("instead of") + " 640×480";
+    }
     if (s.id == "n64") {
 #if defined(ZETON_SWITCH2) || defined(ZETON_PC)
         drawn = s.upscale ? "1280×960" : nullptr;
@@ -2485,7 +2507,7 @@ static std::vector<SRow> settingsRows() {
         r.value = tr(s.pixelPerfect ? "Pixel perfect" : "Full height");
         r.act = [&s](int) { s.pixelPerfect = !s.pixelPerfect; cfg.save(); };
         rows.push_back(r);
-        if (s.id == "n64" || s.id == "psx") {
+        if (s.id == "n64" || s.id == "psx" || s.id == "dc") {
             r = SRow{tr("Upscaling"), upscaleInfo(s), ROW_CHOICE};
             r.value = tr(s.upscale ? "Recommended" : "Default");
         } else { // 2D: the sharp shader, the resolution stays

@@ -9,6 +9,16 @@ mupen64plus_next, fbneo, melonds, flycast. Fixes a core needs go in `patches/cor
 ./build-cores.sh switch2 snes9x mgba    # only these, cores/out/switch2/
 ```
 
+Every core is pinned to a commit in `build-cores.sh`, so a build gives the same cores on any
+machine. Before a release, `update-cores.sh` moves each pin to the newest upstream commit, but only
+where the new code leaves the files our patches change alone and the patches still apply; the
+rest it only reports. RetroArch and melonDS DS are moved by hand. Build and test after it.
+
+```
+./update-cores.sh -n                    # only report what is new
+./update-cores.sh                       # move the pins that are safe to move
+```
+
 Sources are cloned into `src/` and build logs go to `logs/<target>-<core>.log`. The core libraries
 are built with `platform=libnx` for both consoles. RetroArch itself is built per console:
 `Makefile.libnx` for Switch 1 and `Makefile.libounce HAVE_DYNAMIC=0` (OunceVK) for Switch 2, in a

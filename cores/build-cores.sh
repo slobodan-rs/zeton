@@ -9,7 +9,7 @@ ROOT="$(dirname "$HERE")"
 TARGET="${1:-switch1}"; shift || true
 RA_COMMIT=282f3f097aebc33cdef793d6116f06c329b73c20
 
-# name | repo | subdir | build command | lib
+# name | repo | subdir | build command | lib | commit (update-cores.sh moves it)
 MK="platform=libnx -j\$(nproc)"
 MGBA_CMAKE="cmake -S . -B build-libnx -DCMAKE_TOOLCHAIN_FILE=\$DEVKITPRO/cmake/Switch.cmake -DBUILD_LIBRETRO=ON \
   -DLIBRETRO_STATIC=ON -DSKIP_LIBRARY=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF \
@@ -17,15 +17,15 @@ MGBA_CMAKE="cmake -S . -B build-libnx -DCMAKE_TOOLCHAIN_FILE=\$DEVKITPRO/cmake/S
   -DUSE_DISCORD_RPC=OFF -DUSE_LUA=OFF -DUSE_JSON_C=OFF -DENABLE_SCRIPTING=OFF -DCMAKE_BUILD_TYPE=Release \
   && cmake --build build-libnx --target mgba_libretro -j\$(nproc)"
 CORES=(
-  "fceumm|https://github.com/libretro/libretro-fceumm|.|make -f Makefile.libretro $MK|fceumm_libretro_libnx.a"
-  "snes9x|https://github.com/libretro/snes9x|libretro|make $MK|snes9x_libretro_libnx.a"
-  "gambatte|https://github.com/libretro/gambatte-libretro|.|make $MK|gambatte_libretro_libnx.a"
-  "mgba|https://github.com/libretro/mgba|.|$MGBA_CMAKE|build-libnx/mgba_libretro.a"
-  "genesis_plus_gx|https://github.com/libretro/Genesis-Plus-GX|.|make -f Makefile.libretro $MK|genesis_plus_gx_libretro_libnx.a"
-  "mednafen_pce_fast|https://github.com/libretro/beetle-pce-fast-libretro|.|make $MK|mednafen_pce_fast_libretro_libnx.a"
-  "pcsx_rearmed|https://github.com/libretro/pcsx_rearmed|.|make -f Makefile.libretro $MK|pcsx_rearmed_libretro_libnx.a"
-  "mupen64plus_next|https://github.com/libretro/mupen64plus-libretro-nx|.|make $MK|mupen64plus_next_libretro_libnx.a"
-  "fbneo|https://github.com/libretro/FBNeo|src/burner/libretro|make $MK ENABLE_RECOMPILER_FRAMEWORK=0|fbneo_libretro_libnx.a"
+  "fceumm|https://github.com/libretro/libretro-fceumm|.|make -f Makefile.libretro $MK|fceumm_libretro_libnx.a|fb919fb6fa881aaa6279b765d480220579e5c606"
+  "snes9x|https://github.com/libretro/snes9x|libretro|make $MK|snes9x_libretro_libnx.a|f79edacc82d318420d463403b02bd7f4c2582566"
+  "gambatte|https://github.com/libretro/gambatte-libretro|.|make $MK|gambatte_libretro_libnx.a|b14881d382d251c75dcf465ccc9e0f1e1bb39ca9"
+  "mgba|https://github.com/libretro/mgba|.|$MGBA_CMAKE|build-libnx/mgba_libretro.a|0756cfb071bf1031b60777cfa02efa360a015c32"
+  "genesis_plus_gx|https://github.com/libretro/Genesis-Plus-GX|.|make -f Makefile.libretro $MK|genesis_plus_gx_libretro_libnx.a|51348f65738b0c75f4b8b4488fbc67645e3769af"
+  "mednafen_pce_fast|https://github.com/libretro/beetle-pce-fast-libretro|.|make $MK|mednafen_pce_fast_libretro_libnx.a|2e08e70fdb558ad865b738d48ffab5b03c4716e7"
+  "pcsx_rearmed|https://github.com/libretro/pcsx_rearmed|.|make -f Makefile.libretro $MK|pcsx_rearmed_libretro_libnx.a|739260736b4d6ab22921ffd2391762476199c434"
+  "mupen64plus_next|https://github.com/libretro/mupen64plus-libretro-nx|.|make $MK|mupen64plus_next_libretro_libnx.a|8623e490a8773fcb6c10f424cebbdb0ac44e88ea"
+  "fbneo|https://github.com/libretro/FBNeo|src/burner/libretro|make $MK ENABLE_RECOMPILER_FRAMEWORK=0|fbneo_libretro_libnx.a|4985829256c84f298c481139585bbe1800470990"
 )
 
 case "$TARGET" in
@@ -83,7 +83,8 @@ for entry in "${CORES[@]}"; do
   [[ "$name" == melonds ]] && dir="$HERE/src/cores/melondsds"
   [[ -d "$dir/.git" ]] || git clone --depth 1 --recurse-submodules --shallow-submodules "$repo" "$dir"
   if [[ -n "${pin:-}" && "$(git -C "$dir" rev-parse HEAD)" != "$pin" ]]; then
-    git -C "$dir" fetch -q --depth 1 origin "$pin" && git -C "$dir" checkout -q "$pin"
+    git -C "$dir" fetch -q --depth 1 origin "$pin" && git -C "$dir" checkout -q -f "$pin"
+    git -C "$dir" submodule -q update --init --recursive --depth 1
   fi
   for p in "$HERE/patches/cores/$name"/*.patch; do
     [[ -e "$p" ]] || continue
